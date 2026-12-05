@@ -81,6 +81,22 @@ Node VM contexts and workers are test isolation/resource controls, not a securit
 
 The runner's own tests exercise assertion failure, false parse-negative matches, missing/wrong runtime exceptions, same-name fake errors, harness errors, invalid emitted syntax, strict modes, explicit runtime selection/forwarding, metadata conflicts, fixture tampering, missing includes, timeouts, worker crashes/reuse, realm separation, and honest result accounting.
 
+## ES2015 coverage audit
+
+`pnpm test:test262:audit --root=<checkout>` measures how much of the ES2015 language suite passes. It is a diagnostic, not a gate: test failures never change its exit status; only invalid arguments or an unusable checkout do. It never downloads tests: pass a local Test262 checkout, for example a sparse checkout of `test/language` and `harness` at the pinned revision.
+
+```sh
+pnpm build
+pnpm test:test262:audit --root=../test262 [--dir=test/language] [--runtime=auto|full|both] [--out=report.json] [--workers=N]
+```
+
+- **Selection.** A file qualifies when every `features` label is ES2015 or earlier. Module directories and `module`, `async`, `CanBlock*` and `non-deterministic` flags are excluded, as are `$262` host hooks and the out-of-scope `tail-call-optimization`, `cross-realm` and `caller` features. The report counts every exclusion by reason.
+- **Verdicts.** Metadata parsing, worker isolation and pass/fail rules are the same as the baseline runner's.
+- **Classification.** A failure detected by the native oracle is reported as `native-oracle`, not as a VM defect. VM failures are grouped by whether the test body depends on `with`, `eval` or `Function`, or on none of them (`core`).
+- **Report.** The default output is `artifacts/test262/audit.json`. It has the same summary fields as the baseline report, plus `excluded` and `classification`.
+
+With the default worker count (one fewer than the CPU count), a few regular-expression cases close to the one-second execution limit can time out under load. Rerun with fewer `--workers` before treating a timeout as a defect.
+
 ## Updating the corpus
 
 1. Check out the exact upstream revision in a separate directory and review new tests and their feature requirements. Keep additions relevant to the supported script API; module testing requires a separate file-API harness.
