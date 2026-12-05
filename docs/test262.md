@@ -8,7 +8,7 @@ authority-id: testing.test262
 
 This repository runs a **selected script-only baseline**, not the full Test262 suite. Passing this baseline does not establish complete ES2015 compatibility. The native-versus-VM regression tests, package consumers, and browser tests remain separate checks.
 
-The baseline contains **219 upstream files and 428 execution variants**. CI runs every selected variant with both **`auto` and `full` runtime assembly**, for **856 VM executions per Node version**, on Node.js **20, 22, and 24**. There are **no allowed failures or skips**. A failed assertion, incorrect negative-test phase, timeout, integrity mismatch, or unsupported execution requirement fails the command.
+The baseline contains **231 upstream files and 451 execution variants**. CI runs every selected variant with both **`auto` and `full` runtime assembly**, for **902 VM executions per Node version**, on Node.js **20, 22, and 24**. There are **no allowed failures or skips**. A failed assertion, incorrect negative-test phase, timeout, integrity mismatch, or unsupported execution requirement fails the command.
 
 ```sh
 pnpm build
@@ -44,29 +44,20 @@ Selection is explicit in the manifest; the runner does not discover or silently 
 | --- | ---: | --- |
 | `language/literals/numeric` | 10 | Binary/octal literals and invalid forms |
 | `language/expressions/template-literal` | 54 | Substitution, coercion, evaluation order, escapes, syntax errors |
-| `language/expressions/tagged-template` | 20 | Template identity, argument evaluation, call context, object descriptors |
+| `language/expressions/tagged-template` | 21 | Template identity, argument evaluation, call context, object descriptors |
 | `language/expressions/arrow-function` | 45 | Lexical bindings, defaults, parameter/body scopes, syntax restrictions |
 | `language/expressions/new.target` | 13 | Ordinary/reflective construction, calls, super, tagged invocation |
 | `language/rest-parameters` | 11 | Arrays, patterns, arity, arguments separation, invalid placement |
 | `language/expressions/array` | 22 | Single/multiple spreads, iteration and abrupt completions |
 | `language/expressions/call` | 22 | Single/multiple argument spreads, iteration and abrupt completions |
-| `language/statements/let` | 12 | Lexical initialization and TDZ access |
-| `language/statements/const` | 10 | Lexical initialization and TDZ access |
+| `language/statements/let` | 18 | Lexical initialization, TDZ access and NamedEvaluation |
+| `language/statements/const` | 15 | Lexical initialization, TDZ access and NamedEvaluation |
 
 Post-ES2015 features, direct `eval`, `with`, host `$262` hooks, async tests, modules, agents, proper tail calls, and the rest of the upstream suite are outside this baseline. Browser Test262 execution is also outside this runner's scope. Existing browser regression tests still run in CI.
 
-### Initial audit and known exclusions
+### Initial audit and resolved exclusions
 
-A broader audit against compiler base `c634222` evaluated **231 files / 451 variants**: **429 passed and 22 failed**, with no skips or timeouts. These results must not be represented as complete passing coverage. Twelve files were deliberately left outside this independent baseline while their semantic fixes are reviewed separately:
-
-| Exact upstream path(s), relative to `test/language/` | Failing modes | Observed mismatch |
-| --- | --- | --- |
-| `statements/const/fn-name-arrow.js`, `fn-name-class.js`, `fn-name-cover.js`, `fn-name-fn.js`, `fn-name-gen.js` | Sloppy and strict for each file: 10 failures | Anonymous definition name inference/descriptor value |
-| `statements/let/fn-name-arrow.js`, `fn-name-class.js`, `fn-name-cover.js`, `fn-name-fn.js`, `fn-name-gen.js` | Sloppy and strict for each file: 10 failures | Anonymous definition name inference/descriptor value |
-| `statements/let/block-local-closure-set-before-initialization.js` | Sloppy: 1 failure; strict passed | A block function writing a lexical binding before initialization did not throw `ReferenceError` |
-| `expressions/tagged-template/template-object-frozen-strict.js` | Strict: 1 failure | Writing a frozen template object did not throw `TypeError` |
-
-The manifest records every full pending path in `selection.pendingSemanticFixes`. Removing the twelve files removes 23 variants, including the passing strict block-function variant, leaving the selected 428 variants. These omissions are **known unsupported behavior at that base**, not a general reason to suppress new failures. Add the cases to the corpus when the corresponding fixes land and update these counts and the pending list in the same review.
+A broader audit against compiler base `c634222` evaluated **231 files / 451 variants**: 429 passed and 22 failed. Twelve files were kept outside the baseline until their fixes landed: the `fn-name-*` NamedEvaluation cases in `statements/let` and `statements/const`, `statements/let/block-local-closure-set-before-initialization.js`, and `expressions/tagged-template/template-object-frozen-strict.js`. All twelve now pass in both runtimes and belong to the corpus, so `selection.pendingSemanticFixes` is empty. A case that fails in the future goes back on that list, with its exact path and mismatch recorded here in the same review; it is never converted into a skip.
 
 ## Execution model
 
