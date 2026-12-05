@@ -67,42 +67,84 @@ function __scriptvmRun(metadata, globalObject) {
     intrinsicReflectApply(Function.prototype.bind, intrinsicObject, [undefined]));
   var compilerReflect = snapshotIntrinsic(intrinsicReflect, intrinsicObjectCreate(null));
   var intrinsicProxy = Proxy;
+  var intrinsicArrayPrototype = Array.prototype;
   var intrinsicArraySlice = Array.prototype.slice;
-  var intrinsicFunctionBind = Function.prototype.bind;
   function arraySlice(value, start) { return intrinsicReflectApply(intrinsicArraySlice, value, [start]); }
   // CreateDataProperty for interpreter-owned arrays: unlike [[Set]] or push, it
   // never reaches setters or read-only properties a program adds to
-  // Object.prototype or Array.prototype. The descriptor has no prototype either.
-  function defineOwnData(target, key, value) {
+  // Object.prototype or Array.prototype. The shared descriptor has no
+  // prototype, and defining an own data property never runs user code.
+  function createOwnDataDescriptor() {
     var descriptor = intrinsicObjectCreate(null)
-    descriptor.value = value
     descriptor.writable = true
     descriptor.enumerable = true
     descriptor.configurable = true
-    intrinsicObjectDefineProperty(target, key, descriptor)
+    return descriptor
   }
+  var ownDataDescriptor = createOwnDataDescriptor()
+  function defineOwnData(target, key, value) {
+    ownDataDescriptor.value = value
+    intrinsicObjectDefineProperty(target, key, ownDataDescriptor)
+    ownDataDescriptor.value = undefined
+  }
+  // Interpreter arrays inherit from %Array.prototype%. When no prototype holds
+  // the index, [[Set]] creates the same own data property, only faster.
   function appendOwn(array, value) {
-    defineOwnData(array, array.length, value)
+    var index = array.length
+    if (index in intrinsicArrayPrototype) defineOwnData(array, index, value)
+    else array[index] = value
   }
-  // Registers, bindings and argument lists are sliced from a template of own
-  // data properties, so indexed reads and writes never fall through holes to
-  // inherited accessors. The own constructor keeps slice off Array species.
-  function createDenseTemplate(functions) {
-    var template = []
-    intrinsicObjectDefineProperty(template, 'constructor', { value: undefined })
-    var size = 0
-    for (var i = 0; i < functions.length; i++) {
-      if (functions[i].registerCount > size) size = functions[i].registerCount
-      if (functions[i].slotCount > size) size = functions[i].slotCount
-    }
-    while (template.length < size) appendOwn(template, undefined)
-    return template
-  }
-  var denseTemplate = createDenseTemplate(metadata.functions);
-  var denseSlice = intrinsicReflectApply(intrinsicFunctionBind, intrinsicArraySlice, [denseTemplate, 0]);
+  // Registers, bindings and argument lists must hold own data properties so
+  // indexed access never falls through holes to inherited accessors. Array
+  // literals create them as fast as new Array(n); larger frames copy a cached
+  // template with slice (ArrayCreate plus CreateDataProperty).
+  var denseFactories = (function (u) {
+    return [
+    function () { return [] },
+    function () { return [u] },
+    function () { return [u, u] },
+    function () { return [u, u, u] },
+    function () { return [u, u, u, u] },
+    function () { return [u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
+    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] }
+    ]
+  })(undefined)
+  var denseTemplates = []
   function denseArray(length) {
-    while (denseTemplate.length < length) appendOwn(denseTemplate, undefined)
-    return denseSlice(length)
+    if (length < denseFactories.length) return denseFactories[length]()
+    var template = denseTemplates[length]
+    if (!template) {
+      template = []
+      while (template.length < length) appendOwn(template, undefined)
+      defineOwnData(denseTemplates, length, template)
+    }
+    return intrinsicReflectApply(intrinsicArraySlice, template, [])
   }
   ${argumentsRuntimeSource}
   ${iteratorRuntimeSource}
