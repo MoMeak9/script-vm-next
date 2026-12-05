@@ -1,8 +1,0 @@
-# dp-driven process zone: carrier, lock, event log and regenerable views are never committed
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
-*.lock
-*.events.jsonl
-*.mmd
-*.html
