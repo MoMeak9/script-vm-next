@@ -950,10 +950,12 @@ class ModuleLowerer {
           builder.emit({ op: 'delete_prop', strict: builder.strict, dst, object, property })
           return dst
         }
-        // delete on non-member (identifier, literal, etc.) — evaluate for side effects, return true
-        if (!t.isIdentifier(expression.argument)) {
-          this.compileExpression(expression.argument as t.Expression, builder, scope)
+        // Declarative bindings (var, let, parameters, catch, arguments) are not
+        // deletable. Other non-references are evaluated and yield true.
+        if (t.isIdentifier(expression.argument)) {
+          return this.loadLiteral(builder.resolve(scope, expression.argument.name).kind === 'global', builder)
         }
+        this.compileExpression(expression.argument as t.Expression, builder, scope)
         return this.loadLiteral(true, builder)
       }
       const value = this.compileExpression(expression.argument as t.Expression, builder, scope)
