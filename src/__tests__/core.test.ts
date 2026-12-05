@@ -173,7 +173,7 @@ describe('compileSource', () => {
   })
 
   it('labels unsupported lowering with its compilation stage', () => {
-    expect(diagnostic('with ({}) {}')).toMatchObject({
+    expect(diagnostic('class A { #x; static has(o) { return #x in o; } }')).toMatchObject({
       code: 'COMPILATION_ERROR', stage: 'lower', filename: 'editor.js',
     })
   })

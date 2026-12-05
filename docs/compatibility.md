@@ -54,7 +54,7 @@ Unsupported dependency-linking cases still produce a compiler error. Host built-
 | Indirect `eval` and the `Function` constructor | Not intercepted: `(0, eval)(code)`, `eval?.(code)`, `globalThis.eval(code)` and `Function(...)` evaluate in the host's global scope. | Code evaluated this way runs natively, outside the VM, and sees host globals rather than VM bindings. Dynamic source execution is not a compatibility fallback. |
 | Proper tail calls | **Out of scope** by decision. | Deep recursion consumes host stack as in engines without tail-call elimination. |
 | `debugger` | Implemented as a no-op; covered by runtime tests. | Does not pause execution in a native debugger. |
-| `with` | **Rejected**. | Unsupported by the lowering stage. |
+| `with` | [With regressions](../src/__tests__/with-semantics.test.ts) cover object reads/writes, method receivers, `Symbol.unscopables`, nested statements, closures that outlive the statement, `typeof`/`delete`/compound/update operators, `var` initializers, primitive boxing, and Proxy trap order. Strict code rejects `with` at parse time. | References follow the ECMA-262 Object Environment Record order, which differs from V8 when a binding disappears or appears during an operation (see the specification-oracle tests). The `arguments` identifier is not routed through the object. Code inside `with` pays a runtime helper call per reference. |
 
 ## ES2016 and later
 

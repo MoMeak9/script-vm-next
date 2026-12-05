@@ -87,7 +87,10 @@ export function normalizeFunctionParameters(path: NodePath<t.Function>): void {
           declaration.extra = { ...declaration.extra, vmFunctionName: name }
           // The Identifier visitor resolves a function's own name inside the
           // function scope, where `arguments` is not this binding.
-          if (innerPath.isFunctionDeclaration()) declaration.id.name = internal.name
+          if (innerPath.isFunctionDeclaration()) {
+            declaration.id.extra = { ...declaration.id.extra, vmSourceName: name }
+            declaration.id.name = internal.name
+          }
         }
       },
       ObjectProperty(innerPath) {
@@ -102,6 +105,7 @@ export function normalizeFunctionParameters(path: NodePath<t.Function>): void {
         if (innerPath.node.name === name &&
             (isReference || isBinding) &&
             innerPath.scope.getBinding(name) === originalBinding) {
+          innerPath.node.extra = { ...innerPath.node.extra, vmSourceName: name }
           innerPath.node.name = internal.name
         }
       },
