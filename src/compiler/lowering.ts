@@ -499,12 +499,16 @@ class ModuleLowerer {
       let loopScope = scope
       const patternInit = statement.init && t.isDoExpression(statement.init) && statement.init.extra?.vmLoopLexicalInit
         ? statement.init.body.body : undefined
-      const hasLoopLexicalInit = Boolean(patternInit || (statement.init && t.isVariableDeclaration(statement.init) && statement.init.kind !== 'var'))
+      let hasLoopLexicalInit = Boolean(patternInit || (statement.init && t.isVariableDeclaration(statement.init) && statement.init.kind !== 'var'))
       if (hasLoopLexicalInit) {
         loopScope = builder.createScope(scope)
         this.predeclareLexicalBindings(patternInit || [statement.init as t.Statement], builder, loopScope)
         if (loopScope.localSlots.length > 0) {
           builder.emit({ op: 'enter_scope', slots: [...loopScope.localSlots] })
+        } else {
+          // A pattern without bindings (`[,]`, `{}`) creates no runtime environment.
+          loopScope = scope
+          hasLoopLexicalInit = false
         }
       }
 
@@ -520,6 +524,9 @@ class ModuleLowerer {
       const updateLabel = builder.label('for_update')
       const endLabel = builder.label('for_end')
 
+      // CreatePerIterationEnvironment also runs once before the first test, so
+      // closures created by the initializer keep the initialization bindings.
+      if (hasLoopLexicalInit) builder.emit({ op: 'replace_scope', slots: [...loopScope.localSlots] })
       builder.emit({ op: 'label', name: testLabel })
       if (statement.test) {
         const test = this.compileExpression(statement.test, builder, loopScope)
@@ -531,7 +538,7 @@ class ModuleLowerer {
       builder.loopStack.pop()
       builder.breakStack.pop()
       builder.emit({ op: 'label', name: updateLabel })
-      if (hasLoopLexicalInit && loopScope.localSlots.length > 0) {
+      if (hasLoopLexicalInit) {
         builder.emit({ op: 'replace_scope', slots: [...loopScope.localSlots] })
       }
       if (statement.update) {
@@ -539,7 +546,7 @@ class ModuleLowerer {
       }
       builder.emit({ op: 'jump', target: testLabel })
       builder.emit({ op: 'label', name: endLabel })
-      if (hasLoopLexicalInit && loopScope.localSlots.length > 0) {
+      if (hasLoopLexicalInit) {
         builder.emit({ op: 'leave_scope' })
       }
       return

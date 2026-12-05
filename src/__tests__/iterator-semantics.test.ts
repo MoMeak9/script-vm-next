@@ -346,3 +346,33 @@ describe('catch parameter destructuring', () => {
     `)
   })
 })
+
+describe('for statement lexical initializers', () => {
+  it('accepts patterns without bindings and propagates their iterator errors', () => {
+    expectEquivalent(iterable + `
+      var runs = 0;
+      for (const [,] = sequence([1, 2]); runs < 1; ) runs++;
+      for (const [] = sequence([1]); runs < 2; ) runs++;
+      function emptyObject(value) { for (const {} = value; ; ) return 'entered'; }
+      var results = [emptyObject({}), runs];
+      try { emptyObject(null); } catch (error) { results.push(error.constructor.name); }
+      var thrown = function* () { throw new RangeError('step'); }();
+      try { (function () { for (let [,] = thrown; ; ) return; })(); } catch (error) { results.push(error.constructor.name); }
+      globalThis.__result = [events, results];
+    `)
+  })
+
+  it('copies the iteration environment after initialization and before the first test', () => {
+    expectEquivalent(`
+      var before, test, body, update, run = true;
+      for (let x = 'outside', _ = before = function () { return x; };
+        run && (x = 'inside', test = function () { return x; });
+        update = function () { return x; }) {
+        body = function () { return x; };
+        run = false;
+      }
+      globalThis.__result = [before(), test(), body(), update()];
+    `)
+  })
+})
+
