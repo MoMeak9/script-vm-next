@@ -74,6 +74,7 @@ export const UNARY_OPS = {
   '+': 3,
   typeof: 4,
   void: 5,
+  '~': 9,
   // Internal operations used to preserve ToNumeric and BigInt update semantics.
   to_numeric: 6,
   '++': 7,

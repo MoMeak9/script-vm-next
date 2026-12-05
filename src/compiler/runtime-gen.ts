@@ -170,6 +170,7 @@ function __scriptvmRun(metadata, globalObject) {
       case UNARY_OPS['+']: return +value;
       case UNARY_OPS['typeof']: return typeof value;
       case UNARY_OPS['void']: return void value;
+      case UNARY_OPS['~']: return ~value;
       // Postfix update returns ToNumeric(value), including object-to-BigInt
       // coercion. Only this local parameter is modified; user coercion runs once.
       case UNARY_OPS['to_numeric']: return value++;
