@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { compileSource } from '../core'
 import { compileProgram } from '../compiler/core-pipeline'
 import { expectEquivalent } from './differential'
+import { compileToCjsModule, compileToEsmModule } from './helpers'
 
 describe('function receiver semantics', () => {
   it('preserves undefined, null, and primitive receivers in strict functions', () => {
@@ -277,5 +278,71 @@ describe('interpreter state isolation from prototype edits', () => {
       delete Array.prototype[0]; delete Array.prototype[1];
       globalThis.__result = result;
     `)
+  })
+})
+
+describe('script global declaration instantiation', () => {
+  it('defines top-level var and function declarations on the global object', () => {
+    expectEquivalent(`
+      var declared = 1;
+      function declaredFunction() { return 'f'; }
+      let lexical = 2;
+      const constant = 3;
+      class Lexical {}
+      var describe = function (name) {
+        var descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+        return descriptor ? [typeof descriptor.value, descriptor.writable, descriptor.enumerable] : 'absent';
+      };
+      globalThis.__result = [
+        describe('declared'), describe('declaredFunction'), describe('lexical'), describe('constant'), describe('Lexical'),
+        this.declared, globalThis.declaredFunction(),
+      ];
+    `)
+  })
+
+  it('keeps global var bindings live in both directions and hoists them', () => {
+    expectEquivalent(`
+      var before = [typeof hoisted, typeof later, 'later' in globalThis];
+      var hoisted = 1;
+      globalThis.hoisted = 2;
+      var afterGlobalWrite = hoisted;
+      hoisted = 3;
+      function later() {}
+      if (true) { function annexB() { return 'block'; } }
+      globalThis.__result = [before, afterGlobalWrite, globalThis.hoisted, typeof annexB];
+    `)
+  })
+
+  // Node's vm contexts report script var bindings as configurable; ECMA-262
+  // CreateGlobalVarBinding and CreateGlobalFunctionBinding make them non-configurable.
+  it('creates non-configurable global var and function properties', () => {
+    const context = vm.createContext({})
+    vm.runInContext(compileSource('var v; function f() {} if (true) { function annexB() {} }').code, context)
+    const configurable = ['v', 'f', 'annexB'].map(name => Object.getOwnPropertyDescriptor(context, name)?.configurable)
+    expect(configurable).toEqual([false, false, false])
+  })
+
+  it('deletes implicit globals but not declared globals', () => {
+    expectEquivalent(`
+      var declared = 1;
+      implicit = 2;
+      var results = [delete declared, delete implicit, typeof implicit, delete never, typeof declared];
+      function f() { return delete declared; }
+      results.push(f(), delete globalThis.declared);
+      globalThis.__result = results;
+    `)
+  })
+
+  it('rejects lexical declarations of restricted global properties', () => {
+    expectEquivalent('let undefined;')
+    expectEquivalent('const NaN = 1;')
+    expectEquivalent('class Infinity {}')
+  })
+
+  it('keeps CommonJS and ES module top-level declarations isolated', async () => {
+    const cjs = compileToCjsModule({ 'entry.cjs': 'var cjsLeak = 1; function cjsFunction() {} module.exports = [typeof globalThis.cjsLeak, typeof globalThis.cjsFunction];' })
+    expect(cjs).toEqual(['undefined', 'undefined'])
+    const esm = await compileToEsmModule({ 'entry.js': 'var esmLeak = 1; export const result = typeof globalThis.esmLeak;' })
+    expect(esm.result).toBe('undefined')
   })
 })

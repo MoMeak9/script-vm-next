@@ -50,7 +50,8 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
     : source
   rejectDirectEval(parsed, filename)
   const file = compileStep('normalize', filename, () => normalizeAst(parsed))
-  const lowered = compileStep('lower', filename, () => lowerToIR(file, options.exportsIdentifier))
+  // Only script output shares the host's global object; modules stay isolated.
+  const lowered = compileStep('lower', filename, () => lowerToIR(file, options.exportsIdentifier, format === 'iife'))
   const allocated = compileStep('allocate', filename, () => allocateRegisters(lowered))
   const artifact = compileStep('emit', filename, () => emitBytecode(
     allocated, format, options.exportNames ?? [], Boolean(options.debug)

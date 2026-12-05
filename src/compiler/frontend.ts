@@ -1551,6 +1551,21 @@ export function normalizeAst(file: t.File): t.File {
   }
   let templateSiteCounter = 0
 
+  // Record the script's own top-level declarations before desugaring adds
+  // compiler temporaries, for GlobalDeclarationInstantiation in script output.
+  if (file.program.sourceType === 'script') {
+    traverse(file, { Program(path) {
+      const declarations = { vars: [] as string[], functions: [] as string[], lexicals: [] as string[] }
+      for (const [name, binding] of Object.entries(path.scope.bindings)) {
+        if (binding.kind === 'var') declarations.vars.push(name)
+        else if (binding.kind === 'hoisted') declarations.functions.push(name)
+        else if (binding.kind === 'let' || binding.kind === 'const') declarations.lexicals.push(name)
+      }
+      file.program.extra = { ...file.program.extra, vmGlobalDeclarations: declarations }
+      path.stop()
+    } })
+  }
+
   inferFunctionNames(file)
 
   // Normalize parameters before object/class visitors move their method bodies.
