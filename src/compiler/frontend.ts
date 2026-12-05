@@ -1370,6 +1370,28 @@ function desugarOptionalChain(path: any, nextId: () => string): t.Expression {
   return result
 }
 
+// ForIn/OfHeadEvaluation runs the head expression in an environment that holds
+// the loop's lexical names uninitialized. The declaration after the break is
+// hoisted but never reached, so the names and any closure stay in TDZ.
+function evaluateInHeadTdz(left: t.ForOfStatement['left'], right: t.Expression, nextId: () => string): { prelude: t.Statement[]; value: t.Expression } {
+  if (!t.isVariableDeclaration(left) || left.kind === 'var') return { prelude: [], value: right }
+  const names = Object.keys(t.getBindingIdentifiers(left.declarations[0].id))
+  if (!names.length) return { prelude: [], value: right }
+  const value = t.identifier(nextId())
+  const label = t.identifier(nextId())
+  return {
+    prelude: [
+      t.variableDeclaration('var', [t.variableDeclarator(value)]),
+      t.labeledStatement(label, t.blockStatement([
+        t.expressionStatement(t.assignmentExpression('=', t.cloneNode(value), right)),
+        t.breakStatement(t.cloneNode(label)),
+        t.variableDeclaration('let', names.map(name => t.variableDeclarator(t.identifier(name)))),
+      ])),
+    ],
+    value: t.cloneNode(value),
+  }
+}
+
 export function normalizeAst(file: t.File): t.File {
   // Pass 1: Desugar destructuring, spread/rest, for-of/for-in/for-await-of, object methods, optional chaining, function params
   let desugarCounter = 0
@@ -1579,8 +1601,10 @@ export function normalizeAst(file: t.File): t.File {
           replacementPath = replacementPath.parentPath
           loopStatement = t.labeledStatement(t.cloneNode((replacementPath.node as t.LabeledStatement).label), loopStatement)
         }
+        const head = evaluateInHeadTdz(left, path.node.right, nextId)
         const replacement = [
-          t.variableDeclaration('var', [t.variableDeclarator(iterator, iteratorIntrinsic('IteratorStart', [path.node.right]))]),
+          ...head.prelude,
+          t.variableDeclaration('var', [t.variableDeclarator(iterator, iteratorIntrinsic('IteratorStart', [head.value]))]),
           t.tryStatement(t.blockStatement([loopStatement]),
             t.catchClause(error, t.blockStatement([
               t.expressionStatement(iteratorIntrinsic('IteratorClose', [iterator, t.booleanLiteral(true)])),
@@ -1600,8 +1624,9 @@ export function normalizeAst(file: t.File): t.File {
         ? t.memberExpression(t.identifier('Symbol'), t.identifier('asyncIterator'))
         : t.memberExpression(t.identifier('Symbol'), t.identifier('iterator'))
 
+      const head = evaluateInHeadTdz(path.node.left, path.node.right, nextId)
       const iteratorExpr = t.callExpression(
-        t.memberExpression(path.node.right, iteratorMethod, true),
+        t.memberExpression(head.value, iteratorMethod, true),
         []
       )
 
@@ -1668,6 +1693,7 @@ export function normalizeAst(file: t.File): t.File {
       )
 
       const replacement: t.Statement[] = [
+        ...head.prelude,
         t.variableDeclaration('var', [t.variableDeclarator(iterTmp, iteratorExpr)]),
         t.variableDeclaration('var', [t.variableDeclarator(resultTmp, nextCall)]),
         tryFinally,

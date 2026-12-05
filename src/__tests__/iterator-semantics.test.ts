@@ -376,3 +376,29 @@ describe('for statement lexical initializers', () => {
   })
 })
 
+describe('for-in and for-of head environments', () => {
+  for (const loop of ['of', 'in']) {
+    it(`evaluates the for-${loop} head with its new bindings in TDZ`, () => {
+      expectEquivalent(`
+        var results = [];
+        try { let x = 1; for (const x ${loop} [x]) {} results.push('no error'); } catch (error) { results.push(error.constructor.name); }
+        try { let y = 1; for (let [y] ${loop} { a: [y] }) {} results.push('no error'); } catch (error) { results.push(error.constructor.name); }
+        globalThis.__result = results;
+      `)
+    })
+
+    it(`keeps closures from the for-${loop} head in the TDZ environment`, () => {
+      expectEquivalent(`
+        let x = 'outside';
+        var before = function () { return x; }, head, decl, body;
+        for (let [x, _ = decl = function () { return x; }] ${loop} (head = function () { return typeof x; }, ${loop === 'of' ? "[['inside']]" : "{ inside: 1 }"})) {
+          body = function () { return x; };
+        }
+        var results = [before(), decl(), body()];
+        try { head(); results.push('no error'); } catch (error) { results.push(error.constructor.name); }
+        globalThis.__result = results;
+      `)
+    })
+  }
+})
+
