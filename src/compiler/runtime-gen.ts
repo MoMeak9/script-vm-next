@@ -68,6 +68,7 @@ function __scriptvmRun(metadata, globalObject) {
   var compilerReflect = snapshotIntrinsic(intrinsicReflect, intrinsicObjectCreate(null));
   var intrinsicProxy = Proxy;
   var intrinsicArrayPrototype = Array.prototype;
+  var intrinsicObjectPrototype = Object.prototype;
   var intrinsicArraySlice = Array.prototype.slice;
   function arraySlice(value, start) { return intrinsicReflectApply(intrinsicArraySlice, value, [start]); }
   // CreateDataProperty for interpreter-owned arrays: unlike [[Set]] or push, it
@@ -87,62 +88,38 @@ function __scriptvmRun(metadata, globalObject) {
     intrinsicObjectDefineProperty(target, key, ownDataDescriptor)
     ownDataDescriptor.value = undefined
   }
-  // Interpreter arrays inherit from %Array.prototype%. When no prototype holds
-  // the index, [[Set]] creates the same own data property, only faster.
+  // Interpreter arrays inherit from %Array.prototype%. While its prototype is
+  // still %Object.prototype% (whose own prototype is immutable), the "in" check
+  // reaches only ordinary objects and runs no user code; when neither holds the
+  // index, [[Set]] creates the same own data property, only faster.
   function appendOwn(array, value) {
     var index = array.length
-    if (index in intrinsicArrayPrototype) defineOwnData(array, index, value)
-    else array[index] = value
+    if (intrinsicObjectGetPrototypeOf(intrinsicArrayPrototype) === intrinsicObjectPrototype && !(index in intrinsicArrayPrototype)) {
+      array[index] = value
+    } else {
+      defineOwnData(array, index, value)
+    }
   }
   // Registers, bindings and argument lists must hold own data properties so
   // indexed access never falls through holes to inherited accessors. Array
-  // literals create them as fast as new Array(n); larger frames copy a cached
-  // template with slice (ArrayCreate plus CreateDataProperty).
+  // literals create them as fast as new Array(n). Larger frames slice a cached
+  // array-like template without a prototype: slice on a non-array uses
+  // ArrayCreate, so Array[Symbol.species] and inherited properties cannot
+  // supply or observe interpreter storage.
   var denseFactories = (function (u) {
     return [
-    function () { return [] },
-    function () { return [u] },
-    function () { return [u, u] },
-    function () { return [u, u, u] },
-    function () { return [u, u, u, u] },
-    function () { return [u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] },
-    function () { return [u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u, u] }
+${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(size).fill('u').join(', ')}] }`).join(',\n')}
     ]
   })(undefined)
-  var denseTemplates = []
+  var denseTemplates = intrinsicObjectCreate(null)
   function denseArray(length) {
     if (length < denseFactories.length) return denseFactories[length]()
     var template = denseTemplates[length]
     if (!template) {
-      template = []
-      while (template.length < length) appendOwn(template, undefined)
-      defineOwnData(denseTemplates, length, template)
+      template = intrinsicObjectCreate(null)
+      for (var i = 0; i < length; i++) template[i] = undefined
+      template.length = length
+      denseTemplates[length] = template
     }
     return intrinsicReflectApply(intrinsicArraySlice, template, [])
   }

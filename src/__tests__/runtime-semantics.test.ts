@@ -278,4 +278,21 @@ describe('interpreter state isolation from prototype edits', () => {
       globalThis.__result = result;
     `)
   })
+
+  it('keeps large frames independent of Array species and prototype-chain proxies', () => {
+    const locals = Array.from({ length: 40 }, (_, index) => `var v${index} = ${index};`).join(' ')
+    expectEquivalent(`
+      var created = [];
+      Object.defineProperty(Array, Symbol.species, { get: function () { return function () { var o = {}; created.push(o); return o; }; }, configurable: true });
+      function big() { ${locals} var secret = 's3cr3t'; return v39; }
+      var result = [big(), created.length];
+      delete Array[Symbol.species];
+      var proto = Object.getPrototypeOf(Array.prototype);
+      Object.setPrototypeOf(Array.prototype, new Proxy(proto, { has: function () { return false; }, set: function () { return true; } }));
+      var literal = [1, 2];
+      Object.setPrototypeOf(Array.prototype, proto);
+      globalThis.__result = result.concat([literal.length, literal[1]]);
+    `)
+  })
 })
+
