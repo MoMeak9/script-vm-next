@@ -30,6 +30,22 @@ export function parseSource(source: string, sourceType: 'module' | 'script' | 'u
   return file
 }
 
+/** A direct eval would run host-evaluated code that cannot see VM bindings,
+ * so it is rejected instead of compiled. Only an unshadowed `eval(...)` call is
+ * direct; `(0, eval)(...)`, `eval?.(...)` and member calls are indirect. */
+export function findDirectEval(file: t.File): t.CallExpression | undefined {
+  let found: t.CallExpression | undefined
+  traverse(file, {
+    CallExpression(path) {
+      if (t.isIdentifier(path.node.callee, { name: 'eval' }) && !path.node.callee.extra?.parenthesized && !path.scope.getBinding('eval')) {
+        found = path.node
+        path.stop()
+      }
+    },
+  })
+  return found
+}
+
 // Babel does not check regular expression patterns. Pattern and flag errors
 // are early errors, so report them as parse-stage SyntaxErrors.
 function validateRegExpLiterals(file: t.File) {

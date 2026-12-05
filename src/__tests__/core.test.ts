@@ -139,6 +139,33 @@ describe('compileSource', () => {
     }
   })
 
+  it.each([
+    ['var x = eval("1");', 1, 9],
+    ['function f() {\n  var local = 1;\n  return eval("local");\n}', 3, 10],
+    ['var r = eval("1", "2");', 1, 9],
+  ])('rejects direct eval at compile time: %s', (source, line, column) => {
+    const error = diagnostic(source)
+    expect(error).toMatchObject({ code: 'UNSUPPORTED_FEATURE', stage: 'validate', filename: 'editor.js', line, column })
+    expect(error.message).toMatch(/Direct eval/)
+  })
+
+  it('does not report shadowed or indirect eval', () => {
+    for (const source of [
+      'var r = (0, eval)("1");',
+      'var r = eval?.("1");',
+      'function f(eval) { return eval("1"); }',
+      'var o = { eval: function () {} }; o.eval("1");',
+      'var r = globalThis.eval("1");',
+      'var r = typeof eval;',
+    ]) expect(() => compileSource(source), source).not.toThrow()
+  })
+
+  it('reports strict-mode with as a parse-stage syntax error', () => {
+    const error = diagnostic('"use strict";\nwith ({}) {}')
+    expect(error).toMatchObject({ code: 'SYNTAX_ERROR', stage: 'parse', line: 2 })
+    expect(error.cause).toBeInstanceOf(SyntaxError)
+  })
+
   it('rejects top-level await in the standalone script API', () => {
     expect(diagnostic('await Promise.resolve(1);')).toMatchObject({
       code: 'SYNTAX_ERROR', stage: 'parse', filename: 'editor.js', line: 1,
