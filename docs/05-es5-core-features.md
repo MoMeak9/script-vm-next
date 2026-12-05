@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 为什么闭包、this、arguments 与绑定状态，决定 VM 是否真正像 JavaScript？
 
 ## 本章目标

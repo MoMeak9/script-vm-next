@@ -1,3 +1,9 @@
+---
+doc-kind: reference
+authority: primary
+authority-id: reference.runtime-assembly
+---
+
 # Compile-time runtime assembly
 
 The compiler retains its supported language features and generates an interpreter for each program. With the default `runtime: 'auto'`, programs include the instructions, execution loops and helper dependencies they need. A script that only calls `console.log` does not include class or generator support.

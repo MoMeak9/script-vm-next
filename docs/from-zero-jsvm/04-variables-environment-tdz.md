@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 4 篇：让 VM 支持变量：Slot、Environment 与 TDZ
 
 ## 1. 本文目标

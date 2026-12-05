@@ -1,3 +1,8 @@
+---
+doc-kind: reference
+authority: supporting
+---
+
 # Function environments and arguments compatibility
 
 The compiler now keeps named function-expression bindings in their own immutable

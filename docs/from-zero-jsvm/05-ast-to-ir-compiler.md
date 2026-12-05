@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 5 篇：写第一个编译器：从 AST 生成 IR
 
 ## 1. 本文目标

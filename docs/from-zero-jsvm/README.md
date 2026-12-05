@@ -1,3 +1,9 @@
+---
+doc-kind: method
+authority: primary
+authority-id: method.from-zero-jsvm
+---
+
 # From Zero JSVM 系列阅读说明
 
 这组文章的首要目标不是“解释已有源码”，而是让读者即使完全没有 `script-vm-next` 源码，也能仅凭文章从 0 到 1 实现出一台最小 JavaScript VM。

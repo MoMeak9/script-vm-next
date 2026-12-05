@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 2 篇：设计第一套字节码：Opcode、Instruction 与 Constant Pool
 
 ## 1. 本文目标

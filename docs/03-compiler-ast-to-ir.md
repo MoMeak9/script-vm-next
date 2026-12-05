@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 为什么 AST 不能直接执行，而必须先降成 IR？
 
 ## 本章目标

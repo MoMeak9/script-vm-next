@@ -1,0 +1,164 @@
+{
+  "schema_version": "ontology-model/v1",
+  "description": "Documentation ontology model for script-vm-next (zj-docs-ontology Module D instance). Entities are the things the docs system talks about, each with the one bounded question it answers; pages[] is the per-page decomposition receipt for every page in the docs/README.md map. Validate with zj-docs-ontology validate_ontology_model.py. This file is a model of the docs, not a second place to state facts: every rule traces to the pages that own it.",
+  "entities": [
+    {
+      "id": "entity.package",
+      "name": "Published package",
+      "bounded_question": "How is @momeak/script-vm-next installed and used through its API and CLI?",
+      "attributes": ["attr.package.api", "attr.package.cli"]
+    },
+    {
+      "id": "entity.compatibility-matrix",
+      "name": "Compatibility matrix",
+      "bounded_question": "Which JavaScript behavior does the current package support, and where are the remaining semantic boundaries?",
+      "attributes": ["attr.compatibility-matrix.verified-cases", "attr.compatibility-matrix.boundaries"]
+    },
+    {
+      "id": "entity.semantic-area",
+      "name": "Semantic area",
+      "bounded_question": "How does the compiler and runtime preserve one area of language semantics (classes, object literals, function environments, property mutations and completions, intrinsics, static module linking)?",
+      "attributes": ["attr.semantic-area.verification"]
+    },
+    {
+      "id": "entity.runtime-assembly",
+      "name": "Runtime assembly",
+      "bounded_question": "How is the embedded interpreter selected per program, in auto and full modes, and what are its limits?",
+      "attributes": ["attr.runtime-assembly.mode"]
+    },
+    {
+      "id": "entity.test262-baseline",
+      "name": "Test262 baseline",
+      "bounded_question": "Which pinned upstream Test262 files run against the VM, how, and with which exclusions?",
+      "attributes": ["attr.test262-baseline.scope"]
+    },
+    {
+      "id": "entity.playground",
+      "name": "Browser playground",
+      "bounded_question": "How is the browser playground used, isolated and deployed?",
+      "attributes": ["attr.playground.isolation"]
+    },
+    {
+      "id": "entity.release-process",
+      "name": "Release process",
+      "bounded_question": "How is a release validated and published to npm and GitHub Pages?",
+      "attributes": ["attr.release-process.validation"]
+    },
+    {
+      "id": "entity.integration-evidence",
+      "name": "Integration evidence",
+      "bounded_question": "Which reproducible integration cases and external feedback exist, and how is a case accepted?",
+      "attributes": ["attr.integration-evidence.acceptance"]
+    },
+    {
+      "id": "entity.architecture-tutorial",
+      "name": "Architecture tutorial",
+      "bounded_question": "How does a reader build a minimal register-based ScriptVM chain (compiler, bytecode, runtime) chapter by chapter?",
+      "attributes": ["attr.architecture-tutorial.chapter"]
+    },
+    {
+      "id": "entity.from-zero-tutorial",
+      "name": "From-zero JSVM tutorial",
+      "bounded_question": "How does a reader implement a minimal JavaScript VM from zero without reading the project source?",
+      "attributes": ["attr.from-zero-tutorial.chapter"]
+    }
+  ],
+  "attributes": [
+    {"id": "attr.package.api", "name": "Public API", "owner": "entity.package"},
+    {"id": "attr.package.cli", "name": "CLI options", "owner": "entity.package"},
+    {"id": "attr.compatibility-matrix.verified-cases", "name": "Verified cases", "owner": "entity.compatibility-matrix"},
+    {"id": "attr.compatibility-matrix.boundaries", "name": "Remaining semantic boundaries", "owner": "entity.compatibility-matrix"},
+    {"id": "attr.semantic-area.verification", "name": "Verification coverage", "owner": "entity.semantic-area"},
+    {"id": "attr.runtime-assembly.mode", "name": "Runtime mode (auto | full)", "owner": "entity.runtime-assembly"},
+    {"id": "attr.test262-baseline.scope", "name": "Selected scope and exclusions", "owner": "entity.test262-baseline"},
+    {"id": "attr.playground.isolation", "name": "Execution isolation", "owner": "entity.playground"},
+    {"id": "attr.release-process.validation", "name": "Release validation", "owner": "entity.release-process"},
+    {"id": "attr.integration-evidence.acceptance", "name": "Case acceptance rules", "owner": "entity.integration-evidence"},
+    {"id": "attr.architecture-tutorial.chapter", "name": "Chapter", "owner": "entity.architecture-tutorial"},
+    {"id": "attr.from-zero-tutorial.chapter", "name": "Chapter", "owner": "entity.from-zero-tutorial"}
+  ],
+  "relations": [
+    {"id": "rel.semantic-area-details-compatibility", "type": "details", "from": "entity.semantic-area", "to": "entity.compatibility-matrix"},
+    {"id": "rel.compatibility-describes-package", "type": "describes", "from": "entity.compatibility-matrix", "to": "entity.package"},
+    {"id": "rel.runtime-assembly-configures-package", "type": "configures", "from": "entity.runtime-assembly", "to": "entity.package"},
+    {"id": "rel.test262-verifies-compatibility", "type": "verifies", "from": "entity.test262-baseline", "to": "entity.compatibility-matrix"},
+    {"id": "rel.playground-demonstrates-package", "type": "demonstrates", "from": "entity.playground", "to": "entity.package"},
+    {"id": "rel.release-publishes-package", "type": "publishes", "from": "entity.release-process", "to": "entity.package"},
+    {"id": "rel.integration-evidences-package", "type": "evidences", "from": "entity.integration-evidence", "to": "entity.package"},
+    {"id": "rel.architecture-tutorial-teaches-package", "type": "teaches", "from": "entity.architecture-tutorial", "to": "entity.package"},
+    {"id": "rel.from-zero-tutorial-teaches-package", "type": "teaches", "from": "entity.from-zero-tutorial", "to": "entity.package"}
+  ],
+  "rules": [
+    {
+      "id": "rule.compatibility-is-current-behavior",
+      "statement": "The compatibility matrix is the authority for the package's current supported behavior; tutorial examples illustrate a teaching model and do not define it.",
+      "traces": ["docs/README.md", "docs/compatibility.md"]
+    },
+    {
+      "id": "rule.no-consumer-transpilation",
+      "statement": "For supported language features, compatibility handling is part of the compiler and runtime; consumers do not configure Babel or rewrite their JavaScript.",
+      "traces": ["docs/README.md", "docs/compatibility.md", "docs/es2015-object-semantics.md", "docs/runtime-completions.md", "docs/static-module-linking.md"]
+    },
+    {
+      "id": "rule.runtime-auto-default",
+      "statement": "The default runtime mode is auto, which assembles only the instructions, execution loops and helpers a program needs; full embeds the complete interpreter.",
+      "traces": ["docs/runtime-assembly.md"]
+    },
+    {
+      "id": "rule.test262-is-selected-baseline",
+      "statement": "The Test262 baseline is a selected, pinned, script-only subset run in both runtime modes with no allowed failures; passing it does not establish complete ES2015 compatibility.",
+      "traces": ["docs/test262.md"]
+    },
+    {
+      "id": "rule.tutorials-mark-simplification",
+      "statement": "Tutorial chapters separate the simplified teaching implementation from the production implementation, so simplified code is not read as the shipped behavior.",
+      "traces": ["docs/00-tutorial-guide.md", "docs/from-zero-jsvm/README.md"]
+    },
+    {
+      "id": "rule.language-label-is-actual",
+      "statement": "Language labels in the documentation map describe the linked document's actual language, not a promised translation.",
+      "traces": ["docs/README.md"]
+    },
+    {
+      "id": "rule.integration-case-reproducible",
+      "statement": "In-repository reproducible cases are kept separate from external adoption evidence; an external case is added only after its evidence is verifiable.",
+      "traces": ["docs/integrations.md"]
+    }
+  ],
+  "pages": [
+    {"path": "README.md", "elements": ["entity.package", "attr.package.api", "attr.package.cli", "rule.no-consumer-transpilation"]},
+    {"path": "README.zh-CN.md", "elements": ["entity.package", "attr.package.api", "attr.package.cli", "rule.no-consumer-transpilation"]},
+    {"path": "docs/compatibility.md", "elements": ["entity.compatibility-matrix", "attr.compatibility-matrix.verified-cases", "attr.compatibility-matrix.boundaries", "rel.compatibility-describes-package", "rule.compatibility-is-current-behavior", "rule.no-consumer-transpilation"]},
+    {"path": "docs/class-lexical-semantics.md", "elements": ["entity.semantic-area", "rel.semantic-area-details-compatibility"]},
+    {"path": "docs/es2015-object-semantics.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
+    {"path": "docs/function-environments.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility"]},
+    {"path": "docs/runtime-completions.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
+    {"path": "docs/runtime-intrinsics.md", "elements": ["entity.semantic-area", "rel.semantic-area-details-compatibility"]},
+    {"path": "docs/static-module-linking.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
+    {"path": "docs/runtime-assembly.md", "elements": ["entity.runtime-assembly", "attr.runtime-assembly.mode", "rel.runtime-assembly-configures-package", "rule.runtime-auto-default"]},
+    {"path": "docs/test262.md", "elements": ["entity.test262-baseline", "attr.test262-baseline.scope", "rel.test262-verifies-compatibility", "rule.test262-is-selected-baseline"]},
+    {"path": "docs/playground.md", "elements": ["entity.playground", "attr.playground.isolation", "rel.playground-demonstrates-package"]},
+    {"path": "docs/releasing.md", "elements": ["entity.release-process", "attr.release-process.validation", "rel.release-publishes-package"]},
+    {"path": "docs/integrations.md", "elements": ["entity.integration-evidence", "attr.integration-evidence.acceptance", "rel.integration-evidences-package", "rule.integration-case-reproducible"]},
+    {"path": "docs/00-tutorial-guide.md", "elements": ["entity.architecture-tutorial", "rel.architecture-tutorial-teaches-package", "rule.tutorials-mark-simplification"]},
+    {"path": "docs/01-architecture-overview.md", "elements": ["entity.architecture-tutorial", "attr.architecture-tutorial.chapter"]},
+    {"path": "docs/02-instruction-set-design.md", "elements": ["entity.architecture-tutorial", "attr.architecture-tutorial.chapter"]},
+    {"path": "docs/03-compiler-ast-to-ir.md", "elements": ["entity.architecture-tutorial", "attr.architecture-tutorial.chapter"]},
+    {"path": "docs/04-emit-and-runtime.md", "elements": ["entity.architecture-tutorial", "attr.architecture-tutorial.chapter"]},
+    {"path": "docs/05-es5-core-features.md", "elements": ["entity.architecture-tutorial", "attr.architecture-tutorial.chapter"]},
+    {"path": "docs/06-testing-and-debugging.md", "elements": ["entity.architecture-tutorial", "attr.architecture-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/README.md", "elements": ["entity.from-zero-tutorial", "rel.from-zero-tutorial-teaches-package", "rule.tutorials-mark-simplification"]},
+    {"path": "docs/from-zero-jsvm/01-build-first-jsvm.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/02-bytecode-opcode-constant-pool.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/03-stack-to-register-vm.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/04-variables-environment-tdz.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/05-ast-to-ir-compiler.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/06-ir-to-bytecode-emit.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/07-control-flow-jump.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/08-functions-call-frame-return.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/09-closures-scope-chain.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/10-objects-arrays-properties.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/11-pack-modules-cli-debug.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
+    {"path": "docs/from-zero-jsvm/12-complete-mini-jsvm-review.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]}
+  ]
+}

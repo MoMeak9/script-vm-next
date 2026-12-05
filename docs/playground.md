@@ -1,3 +1,9 @@
+---
+doc-kind: reference
+authority: primary
+authority-id: reference.playground
+---
+
 # Browser playground
 
 The playground is a static Vite/TypeScript application deployed by GitHub Actions to [GitHub Pages](https://momeak9.github.io/script-vm-next/). It uses the same source compiler as the npm `@momeak/script-vm-next/core` entry and displays the package version and source commit for traceability.

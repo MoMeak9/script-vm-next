@@ -1,3 +1,8 @@
+---
+doc-kind: reference
+authority: supporting
+---
+
 # Stable intrinsics for compiler-generated operations
 
 Replacing a public helper such as `Reflect.apply` or `Object.defineProperty`

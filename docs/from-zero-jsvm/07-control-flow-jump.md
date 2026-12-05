@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 7 篇：控制流：if、while 与 jump
 
 ## 1. 本文目标

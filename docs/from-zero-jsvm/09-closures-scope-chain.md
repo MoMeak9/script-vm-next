@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 9 篇：闭包：函数如何记住外部变量
 
 ## 1. 本文目标

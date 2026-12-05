@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 6 篇：把 IR 编成字节码：emit 与 label fixup
 
 ## 1. 本文目标

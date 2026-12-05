@@ -1,3 +1,9 @@
+---
+doc-kind: method
+authority: primary
+authority-id: method.releasing
+---
+
 # Releasing script-vm-next
 
 The release target for this milestone is `0.2.0-beta.1`. Package validation, browser validation, Pages deployment, and registry publication are separate operations. A passing build does not prove that npm publication or Pages deployment has occurred.

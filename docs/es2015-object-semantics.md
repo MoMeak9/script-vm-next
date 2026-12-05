@@ -1,3 +1,8 @@
+---
+doc-kind: reference
+authority: supporting
+---
+
 # Enhanced object literal compatibility
 
 Object literals are normalized inside the compiler. Callers can use the source API,
