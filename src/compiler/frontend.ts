@@ -1430,6 +1430,19 @@ export function normalizeAst(file: t.File): t.File {
         t.callExpression(node.tag, [stringsArg, ...(node.quasi.expressions as t.Expression[])])
       )
     },
+    CatchClause(path) {
+      const { param } = path.node
+      if (!t.isObjectPattern(param) && !t.isArrayPattern(param)) return
+      // The catch parameter environment encloses the block: bind the pattern
+      // first, then run the original block nested so initializers cannot see
+      // the block's own lexical declarations.
+      const tempId = t.identifier(nextId())
+      path.node.param = tempId
+      path.node.body = t.blockStatement([
+        t.variableDeclaration('let', [t.variableDeclarator(param, t.cloneNode(tempId))]),
+        path.node.body,
+      ])
+    },
     VariableDeclaration(path) {
       const newStatements: t.Statement[] = []
       let modified = false

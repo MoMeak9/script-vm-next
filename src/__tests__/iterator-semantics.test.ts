@@ -302,3 +302,47 @@ describe('spread uses the iterable protocol internally', () => {
     `)
   })
 })
+
+describe('catch parameter destructuring', () => {
+  it('binds object and array patterns with defaults, nesting and rest', () => {
+    expectEquivalent(`
+      var results = [];
+      try { throw { message: 'm', code: 7 }; } catch ({ message, code, missing = 'd' }) { results.push(message, code, missing); }
+      try { throw [1, [2, 3], 4, 5]; } catch ([first, [second], ...rest]) { results.push(first, second, rest); }
+      try { throw { inner: { deep: [9] } }; } catch ({ inner: { deep: [value] } }) { results.push(value); }
+      globalThis.__result = results;
+    `)
+  })
+
+  it('steps and closes iterators and evaluates defaults only for undefined', () => {
+    expectEquivalent(iterable + `
+      var defaults = 0;
+      function fallback() { defaults++; return 'fallback'; }
+      try { throw sequence([undefined, null, 3]); } catch ([a = fallback(), b = fallback()]) { events.push(a, b); }
+      globalThis.__result = [events, defaults];
+    `)
+  })
+
+  it('throws destructuring errors from the catch clause into the surrounding try', () => {
+    expectEquivalent(`
+      var outcome;
+      try {
+        try { throw null; } catch ({ x }) { outcome = 'bound'; }
+      } catch (error) { outcome = error.constructor.name; }
+      globalThis.__result = outcome;
+    `)
+  })
+
+  it('resolves parameter initializers outside the catch block scope', () => {
+    expectEquivalent(`
+      var y = 'outer';
+      var captured;
+      try { throw {}; } catch ({ x = y, read = function () { return x; } }) {
+        let y = 'inner';
+        x = 'changed';
+        captured = [x, read(), y];
+      }
+      globalThis.__result = captured;
+    `)
+  })
+})
