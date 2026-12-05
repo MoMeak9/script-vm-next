@@ -69,12 +69,21 @@ describe('compileSource', () => {
     'export const x = 1;',
     'export default 1;',
     'export * from "./dep.js";',
+    'console.log(import.meta.url);',
+  ])('rejects module-only syntax as a script syntax error: %s', source => {
+    const error = diagnostic(source)
+    expect(error).toMatchObject({ code: 'SYNTAX_ERROR', stage: 'parse', filename: 'editor.js', line: 1 })
+    expect(error.column).toBeGreaterThan(0)
+    expect(error.cause).toBeInstanceOf(SyntaxError)
+    expect(error.message).toContain('Node file API')
+  })
+
+  it.each([
     'const dep = require("./dep.js");',
     'module.exports = 1;',
     'exports.x = 1;',
     'const load = require;',
     'import("./dep.js");',
-    'console.log(import.meta.url);',
   ])('rejects unsupported modules with a source position: %s', source => {
     expect(diagnostic(source)).toMatchObject({
       code: 'UNSUPPORTED_MODULE', stage: 'validate', filename: 'editor.js', line: 1,
