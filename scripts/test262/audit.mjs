@@ -33,7 +33,7 @@ export function selectAuditCase(path, source, metadata) {
   if (MODULE_DIRS.some(dir => path.startsWith(dir)) || metadata.flags.includes('module')) return { exclude: 'module' }
   const flag = metadata.flags.find(name => UNSUPPORTED_FLAGS.has(name))
   if (flag) return { exclude: `flag:${flag}` }
-  if (metadata.negative?.phase === 'resolution') return { exclude: 'flag:module' }
+  if (metadata.negative?.phase === 'resolution') return { exclude: 'module' }
   if (metadata.features.some(name => OUT_OF_SCOPE_FEATURES.has(name))) return { exclude: 'out-of-scope' }
   if (!metadata.features.every(name => ES2015_FEATURES.has(name))) return { exclude: 'post-es2015' }
   if (source.includes('$262')) return { exclude: 'host-$262' }
@@ -118,7 +118,7 @@ export function buildAuditReport({ root, dirs, revision, excluded, dependencies,
   const classification = { vm: { core: 0, eval: 0, with: 0, Function: 0 }, 'native-oracle': 0 }
   const entries = results.map(({ root: _root, ...result }) => {
     const failure = classifyFailure(result)
-    const dependency = dependencies.get(result.path)
+    const dependency = dependencies.get(result.path) ?? 'core'
     if (failure === 'vm') classification.vm[dependency]++
     else if (failure === 'native-oracle') classification['native-oracle']++
     return { ...result, dependency, failure }

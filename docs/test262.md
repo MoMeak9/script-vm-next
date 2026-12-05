@@ -86,7 +86,7 @@ pnpm test:test262:audit --root=../test262 [--dir=test/language] [--runtime=auto|
 - **Classification.** A failure detected by the native oracle is reported as `native-oracle`, not as a VM defect. VM failures are grouped by whether the test body depends on `with`, `eval` or `Function`, or on none of them (`core`).
 - **Report.** The default output is `artifacts/test262/audit.json`. It has the same summary fields as the baseline report, plus `excluded` and `classification`.
 
-With the default worker count (one fewer than the CPU count), a few regular-expression cases close to the one-second execution limit can time out under load. Rerun with fewer `--workers` before treating a timeout as a defect.
+With the default worker count (one fewer than the CPU count), a few regular-expression cases close to the one-second execution limit can time out under load: `literals/regexp/S7.8.5_A1.1_T2.js`, `S7.8.5_A1.4_T2.js`, `S7.8.5_A2.1_T2.js` and `S7.8.5_A2.4_T2.js` loop over many code points, and all pass when run with fewer workers. Rerun with fewer `--workers` before treating a timeout as a defect.
 
 ## Updating the corpus
 
