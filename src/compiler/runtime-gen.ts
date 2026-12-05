@@ -354,6 +354,9 @@ function __scriptvmRun(metadata, globalObject) {
         'use strict';
         var args = argumentValues(arguments, closure)
         var frame = prepareGenerator(functionId, parentEnv, this, args)
+        // The native wrapper creates the generator object from its own
+        // prototype property, including the %GeneratorPrototype% fallback.
+        generator.prototype = closure.prototype
         return generator(frame, this, args)
       } }.invoke
       intrinsicObjectSetPrototypeOf(closure, intrinsicObjectGetPrototypeOf(generator))
