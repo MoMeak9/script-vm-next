@@ -17,7 +17,7 @@ export const argumentsRuntimeSource = `
   var argumentsTag = Symbol.toStringTag;
   function argumentValues(source, callee) {
     var values = arraySlice(source, 0);
-    values.callee = callee;
+    argumentsDefine(values, 'callee', { value: callee, writable: true, enumerable: false, configurable: true });
     return values;
   }
   function createArguments(meta, env, values) {

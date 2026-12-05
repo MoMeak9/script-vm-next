@@ -35,7 +35,7 @@ export const iteratorRuntimeSource = `
     var result = [];
     while (!record.done) {
       var value = iteratorStep(record);
-      if (!record.done) result[result.length] = value;
+      if (!record.done) appendOwn(result, value);
     }
     return result;
   }

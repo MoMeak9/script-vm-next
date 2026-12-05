@@ -52,7 +52,6 @@ function __scriptvmRun(metadata, globalObject) {
   var intrinsicIteratorSymbol = Symbol.iterator;
   var intrinsicAsyncIteratorSymbol = Symbol.asyncIterator;
   var intrinsicReflectOwnKeys = Reflect.ownKeys;
-  var intrinsicArrayPush = Array.prototype.push;
 
   // Compiler helper namespaces must not observe later edits to public Object
   // and Reflect methods. A bound Object keeps its native call/construct behavior;
@@ -69,7 +68,42 @@ function __scriptvmRun(metadata, globalObject) {
   var compilerReflect = snapshotIntrinsic(intrinsicReflect, intrinsicObjectCreate(null));
   var intrinsicProxy = Proxy;
   var intrinsicArraySlice = Array.prototype.slice;
+  var intrinsicFunctionBind = Function.prototype.bind;
   function arraySlice(value, start) { return intrinsicReflectApply(intrinsicArraySlice, value, [start]); }
+  // CreateDataProperty for interpreter-owned arrays: unlike [[Set]] or push, it
+  // never reaches setters or read-only properties a program adds to
+  // Object.prototype or Array.prototype. The descriptor has no prototype either.
+  function defineOwnData(target, key, value) {
+    var descriptor = intrinsicObjectCreate(null)
+    descriptor.value = value
+    descriptor.writable = true
+    descriptor.enumerable = true
+    descriptor.configurable = true
+    intrinsicObjectDefineProperty(target, key, descriptor)
+  }
+  function appendOwn(array, value) {
+    defineOwnData(array, array.length, value)
+  }
+  // Registers, bindings and argument lists are sliced from a template of own
+  // data properties, so indexed reads and writes never fall through holes to
+  // inherited accessors. The own constructor keeps slice off Array species.
+  function createDenseTemplate(functions) {
+    var template = []
+    intrinsicObjectDefineProperty(template, 'constructor', { value: undefined })
+    var size = 0
+    for (var i = 0; i < functions.length; i++) {
+      if (functions[i].registerCount > size) size = functions[i].registerCount
+      if (functions[i].slotCount > size) size = functions[i].slotCount
+    }
+    while (template.length < size) appendOwn(template, undefined)
+    return template
+  }
+  var denseTemplate = createDenseTemplate(metadata.functions);
+  var denseSlice = intrinsicReflectApply(intrinsicFunctionBind, intrinsicArraySlice, [denseTemplate, 0]);
+  function denseArray(length) {
+    while (denseTemplate.length < length) appendOwn(denseTemplate, undefined)
+    return denseSlice(length)
+  }
   ${argumentsRuntimeSource}
   ${iteratorRuntimeSource}
   ${classRuntimeSource}
@@ -274,8 +308,8 @@ function __scriptvmRun(metadata, globalObject) {
 
   function createEnv(meta, parentEnv, thisValue, args) {
     var env = {
-      values: new intrinsicArray(meta.slotCount),
-      states: new intrinsicArray(meta.slotCount),
+      values: denseArray(meta.slotCount),
+      states: denseArray(meta.slotCount),
       slotKinds: meta.slotKinds,
       slotNames: meta.slotNames,
       parent: parentEnv,
@@ -307,8 +341,8 @@ function __scriptvmRun(metadata, globalObject) {
 
   function createScopeEnv(meta, parentEnv, thisValue, args, slots, sourceEnv) {
     var env = {
-      values: new intrinsicArray(meta.slotCount),
-      states: new intrinsicArray(meta.slotCount),
+      values: denseArray(meta.slotCount),
+      states: denseArray(meta.slotCount),
       slotKinds: meta.slotKinds,
       slotNames: meta.slotNames,
       parent: parentEnv,
@@ -330,7 +364,7 @@ function __scriptvmRun(metadata, globalObject) {
 
   function prepareGenerator(functionId, parentEnv, thisValue, args) {
     var meta = metadata.functions[functionId]
-    var frame = { env: createEnv(meta, parentEnv, thisValue, args), regs: new intrinsicArray(meta.registerCount) }
+    var frame = { env: createEnv(meta, parentEnv, thisValue, args), regs: denseArray(meta.registerCount) }
     if (meta.parameterEnd !== undefined) {
       executeSync(functionId, parentEnv, thisValue, args, undefined, frame, meta.parameterEnd)
     }
@@ -390,7 +424,7 @@ function __scriptvmRun(metadata, globalObject) {
   function executeSync(functionId, parentEnv, thisValue, args, newTarget, frame, end) {
     var meta = metadata.functions[functionId]
     var env = frame ? frame.env : createEnv(meta, parentEnv, thisValue, args)
-    var regs = frame ? frame.regs : new intrinsicArray(meta.registerCount)
+    var regs = frame ? frame.regs : denseArray(meta.registerCount)
     var code = metadata.bytecode
     function run(start, end) {
       var pc = start
@@ -402,9 +436,9 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.ENTER_SCOPE: {
               var enterCount = code[pc++]
-              var enterSlots = []
+              var enterSlots = denseArray(enterCount)
               for (var enterIndex = 0; enterIndex < enterCount; enterIndex++) {
-                intrinsicReflectApply(intrinsicArrayPush, enterSlots, [code[pc++]])
+                enterSlots[enterIndex] = code[pc++]
               }
               env = createScopeEnv(meta, env, env.thisValue, env.args, enterSlots, null)
               break
@@ -414,9 +448,9 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.REPLACE_SCOPE: {
               var replaceCount = code[pc++]
-              var replaceSlots = []
+              var replaceSlots = denseArray(replaceCount)
               for (var replaceIndex = 0; replaceIndex < replaceCount; replaceIndex++) {
-                intrinsicReflectApply(intrinsicArrayPush, replaceSlots, [code[pc++]])
+                replaceSlots[replaceIndex] = code[pc++]
               }
               env = createScopeEnv(meta, env.parent, env.thisValue, env.args, replaceSlots, env)
               break
@@ -579,9 +613,9 @@ function __scriptvmRun(metadata, globalObject) {
               var callFn = regs[code[pc++]]
               var thisIndex = code[pc++]
               var argc = code[pc++]
-              var argv = []
+              var argv = denseArray(argc)
               for (var i = 0; i < argc; i++) {
-                intrinsicReflectApply(intrinsicArrayPush, argv, [regs[code[pc++]]])
+                argv[i] = regs[code[pc++]]
               }
               var receiver = thisIndex >= 0 ? regs[thisIndex] : undefined
               regs[callDst] = intrinsicReflectApply(callFn, receiver, argv)
@@ -591,9 +625,9 @@ function __scriptvmRun(metadata, globalObject) {
               var newDst = code[pc++]
               var ctor = regs[code[pc++]]
               var newArgc = code[pc++]
-              var newArgs = []
+              var newArgs = denseArray(newArgc)
               for (var j = 0; j < newArgc; j++) {
-                intrinsicReflectApply(intrinsicArrayPush, newArgs, [regs[code[pc++]]])
+                newArgs[j] = regs[code[pc++]]
               }
               regs[newDst] = intrinsicReflectConstruct(ctor, newArgs)
               break
@@ -617,7 +651,7 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.ARRAY_PUSH: {
               var arr = regs[code[pc++]]
-              intrinsicReflectApply(intrinsicArrayPush, arr, [regs[code[pc++]]])
+              appendOwn(arr, regs[code[pc++]])
               break
             }
             case OPCODES.OBJECT_SET: {
@@ -648,7 +682,7 @@ function __scriptvmRun(metadata, globalObject) {
   async function executeAsync(functionId, parentEnv, thisValue, args, newTarget) {
     var meta = metadata.functions[functionId]
     var env = createEnv(meta, parentEnv, thisValue, args)
-    var regs = new intrinsicArray(meta.registerCount)
+    var regs = denseArray(meta.registerCount)
     var code = metadata.bytecode
     async function run(start, end) {
       var pc = start
@@ -660,9 +694,9 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.ENTER_SCOPE: {
               var enterCount = code[pc++]
-              var enterSlots = []
+              var enterSlots = denseArray(enterCount)
               for (var enterIndex = 0; enterIndex < enterCount; enterIndex++) {
-                intrinsicReflectApply(intrinsicArrayPush, enterSlots, [code[pc++]])
+                enterSlots[enterIndex] = code[pc++]
               }
               env = createScopeEnv(meta, env, env.thisValue, env.args, enterSlots, null)
               break
@@ -672,9 +706,9 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.REPLACE_SCOPE: {
               var replaceCount = code[pc++]
-              var replaceSlots = []
+              var replaceSlots = denseArray(replaceCount)
               for (var replaceIndex = 0; replaceIndex < replaceCount; replaceIndex++) {
-                intrinsicReflectApply(intrinsicArrayPush, replaceSlots, [code[pc++]])
+                replaceSlots[replaceIndex] = code[pc++]
               }
               env = createScopeEnv(meta, env.parent, env.thisValue, env.args, replaceSlots, env)
               break
@@ -837,9 +871,9 @@ function __scriptvmRun(metadata, globalObject) {
               var callFn = regs[code[pc++]]
               var thisIndex = code[pc++]
               var argc = code[pc++]
-              var argv = []
+              var argv = denseArray(argc)
               for (var i = 0; i < argc; i++) {
-                intrinsicReflectApply(intrinsicArrayPush, argv, [regs[code[pc++]]])
+                argv[i] = regs[code[pc++]]
               }
               var receiver = thisIndex >= 0 ? regs[thisIndex] : undefined
               regs[callDst] = intrinsicReflectApply(callFn, receiver, argv)
@@ -849,9 +883,9 @@ function __scriptvmRun(metadata, globalObject) {
               var newDst = code[pc++]
               var ctor = regs[code[pc++]]
               var newArgc = code[pc++]
-              var newArgs = []
+              var newArgs = denseArray(newArgc)
               for (var j = 0; j < newArgc; j++) {
-                intrinsicReflectApply(intrinsicArrayPush, newArgs, [regs[code[pc++]]])
+                newArgs[j] = regs[code[pc++]]
               }
               regs[newDst] = intrinsicReflectConstruct(ctor, newArgs)
               break
@@ -876,7 +910,7 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.ARRAY_PUSH: {
               var arr = regs[code[pc++]]
-              intrinsicReflectApply(intrinsicArrayPush, arr, [regs[code[pc++]]])
+              appendOwn(arr, regs[code[pc++]])
               break
             }
             case OPCODES.OBJECT_SET: {
@@ -906,7 +940,7 @@ function __scriptvmRun(metadata, globalObject) {
   function* executeGenerator(functionId, parentEnv, thisValue, args, newTarget, frame) {
     var meta = metadata.functions[functionId]
     var env = frame ? frame.env : createEnv(meta, parentEnv, thisValue, args)
-    var regs = frame ? frame.regs : new intrinsicArray(meta.registerCount)
+    var regs = frame ? frame.regs : denseArray(meta.registerCount)
     var code = metadata.bytecode
 
     function* run(start, end) {
@@ -919,9 +953,9 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.ENTER_SCOPE: {
               var enterCount = code[pc++]
-              var enterSlots = []
+              var enterSlots = denseArray(enterCount)
               for (var enterIndex = 0; enterIndex < enterCount; enterIndex++) {
-                intrinsicReflectApply(intrinsicArrayPush, enterSlots, [code[pc++]])
+                enterSlots[enterIndex] = code[pc++]
               }
               env = createScopeEnv(meta, env, env.thisValue, env.args, enterSlots, null)
               break
@@ -931,9 +965,9 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.REPLACE_SCOPE: {
               var replaceCount = code[pc++]
-              var replaceSlots = []
+              var replaceSlots = denseArray(replaceCount)
               for (var replaceIndex = 0; replaceIndex < replaceCount; replaceIndex++) {
-                intrinsicReflectApply(intrinsicArrayPush, replaceSlots, [code[pc++]])
+                replaceSlots[replaceIndex] = code[pc++]
               }
               env = createScopeEnv(meta, env.parent, env.thisValue, env.args, replaceSlots, env)
               break
@@ -1094,9 +1128,9 @@ function __scriptvmRun(metadata, globalObject) {
               var callFn = regs[code[pc++]]
               var thisIndex = code[pc++]
               var argc = code[pc++]
-              var argv = []
+              var argv = denseArray(argc)
               for (var i = 0; i < argc; i++) {
-                intrinsicReflectApply(intrinsicArrayPush, argv, [regs[code[pc++]]])
+                argv[i] = regs[code[pc++]]
               }
               var receiver = thisIndex >= 0 ? regs[thisIndex] : undefined
               regs[callDst] = intrinsicReflectApply(callFn, receiver, argv)
@@ -1106,9 +1140,9 @@ function __scriptvmRun(metadata, globalObject) {
               var newDst = code[pc++]
               var ctor = regs[code[pc++]]
               var newArgc = code[pc++]
-              var newArgs = []
+              var newArgs = denseArray(newArgc)
               for (var j = 0; j < newArgc; j++) {
-                intrinsicReflectApply(intrinsicArrayPush, newArgs, [regs[code[pc++]]])
+                newArgs[j] = regs[code[pc++]]
               }
               regs[newDst] = intrinsicReflectConstruct(ctor, newArgs)
               break
@@ -1149,7 +1183,7 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.ARRAY_PUSH: {
               var arr = regs[code[pc++]]
-              intrinsicReflectApply(intrinsicArrayPush, arr, [regs[code[pc++]]])
+              appendOwn(arr, regs[code[pc++]])
               break
             }
             case OPCODES.OBJECT_SET: {
@@ -1179,7 +1213,7 @@ function __scriptvmRun(metadata, globalObject) {
   async function* executeAsyncGenerator(functionId, parentEnv, thisValue, args, newTarget, frame) {
     var meta = metadata.functions[functionId]
     var env = frame ? frame.env : createEnv(meta, parentEnv, thisValue, args)
-    var regs = frame ? frame.regs : new intrinsicArray(meta.registerCount)
+    var regs = frame ? frame.regs : denseArray(meta.registerCount)
     var code = metadata.bytecode
 
     async function* run(start, end) {
@@ -1192,9 +1226,9 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.ENTER_SCOPE: {
               var enterCount = code[pc++]
-              var enterSlots = []
+              var enterSlots = denseArray(enterCount)
               for (var enterIndex = 0; enterIndex < enterCount; enterIndex++) {
-                intrinsicReflectApply(intrinsicArrayPush, enterSlots, [code[pc++]])
+                enterSlots[enterIndex] = code[pc++]
               }
               env = createScopeEnv(meta, env, env.thisValue, env.args, enterSlots, null)
               break
@@ -1204,9 +1238,9 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.REPLACE_SCOPE: {
               var replaceCount = code[pc++]
-              var replaceSlots = []
+              var replaceSlots = denseArray(replaceCount)
               for (var replaceIndex = 0; replaceIndex < replaceCount; replaceIndex++) {
-                intrinsicReflectApply(intrinsicArrayPush, replaceSlots, [code[pc++]])
+                replaceSlots[replaceIndex] = code[pc++]
               }
               env = createScopeEnv(meta, env.parent, env.thisValue, env.args, replaceSlots, env)
               break
@@ -1367,9 +1401,9 @@ function __scriptvmRun(metadata, globalObject) {
               var callFn = regs[code[pc++]]
               var thisIndex = code[pc++]
               var argc = code[pc++]
-              var argv = []
+              var argv = denseArray(argc)
               for (var i = 0; i < argc; i++) {
-                intrinsicReflectApply(intrinsicArrayPush, argv, [regs[code[pc++]]])
+                argv[i] = regs[code[pc++]]
               }
               var receiver = thisIndex >= 0 ? regs[thisIndex] : undefined
               regs[callDst] = intrinsicReflectApply(callFn, receiver, argv)
@@ -1379,9 +1413,9 @@ function __scriptvmRun(metadata, globalObject) {
               var newDst = code[pc++]
               var ctor = regs[code[pc++]]
               var newArgc = code[pc++]
-              var newArgs = []
+              var newArgs = denseArray(newArgc)
               for (var j = 0; j < newArgc; j++) {
-                intrinsicReflectApply(intrinsicArrayPush, newArgs, [regs[code[pc++]]])
+                newArgs[j] = regs[code[pc++]]
               }
               regs[newDst] = intrinsicReflectConstruct(ctor, newArgs)
               break
@@ -1424,7 +1458,7 @@ function __scriptvmRun(metadata, globalObject) {
               break
             case OPCODES.ARRAY_PUSH: {
               var arr = regs[code[pc++]]
-              intrinsicReflectApply(intrinsicArrayPush, arr, [regs[code[pc++]]])
+              appendOwn(arr, regs[code[pc++]])
               break
             }
             case OPCODES.OBJECT_SET: {
