@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 10 篇：对象、数组与属性访问
 
 ## 1. 本文目标

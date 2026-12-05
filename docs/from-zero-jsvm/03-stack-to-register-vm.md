@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 3 篇：从栈式 VM 到寄存器式 VM：为什么 script-vm-next 选择寄存器
 
 ## 1. 本文目标

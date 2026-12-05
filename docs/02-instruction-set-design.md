@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 为什么先设计指令集，编译器和运行时才能稳定对齐？
 
 ## 本章目标

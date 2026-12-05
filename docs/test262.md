@@ -1,3 +1,9 @@
+---
+doc-kind: testing
+authority: primary
+authority-id: testing.test262
+---
+
 # Pinned ES2015 Test262 baseline
 
 This repository runs a **selected script-only baseline**, not the full Test262 suite. Passing this baseline does not establish complete ES2015 compatibility. The native-versus-VM regression tests, package consumers, and browser tests remain separate checks.

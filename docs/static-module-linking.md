@@ -1,3 +1,8 @@
+---
+doc-kind: reference
+authority: supporting
+---
+
 # Static ES module dependency linking
 
 The Node file API automatically resolves and bundles static ES module package

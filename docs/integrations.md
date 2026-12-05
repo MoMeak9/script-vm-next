@@ -1,3 +1,9 @@
+---
+doc-kind: reference
+authority: primary
+authority-id: reference.integrations
+---
+
 # 集成案例与 Beta 外部反馈
 
 本页区分仓库内验证与外部采用证据。当前尚未收录经核实的外部项目集成、用户评价或生产运行数据；不能据此宣称已有生产用户、完整 JavaScript 兼容性或生产稳定性。

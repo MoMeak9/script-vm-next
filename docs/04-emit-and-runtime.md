@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 为什么只有把 IR 压成字节码并跑起来，系统才真正闭环？
 
 ## 本章目标

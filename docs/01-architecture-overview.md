@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 为什么先搭整机视图，而不是立刻写解释器？
 
 ## 本章目标

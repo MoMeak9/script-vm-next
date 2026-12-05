@@ -9,3 +9,8 @@ temp-output.js
 .claude
 .DS_Store
 .idea
+
+# Local agent/skill working artifacts (never committed)
+tmp/
+docs/plans/**/*.sqlite
+docs/plans/**/*.sqlite.lock

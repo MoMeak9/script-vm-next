@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 11 篇：打包、模块与 CLI：把 VM 产物变成可运行文件
 
 ## 1. 本文目标

@@ -1,3 +1,8 @@
+---
+doc-kind: reference
+authority: supporting
+---
+
 # Runtime property mutations and generator completions
 
 The compiler handles these semantics internally. Callers do not need source

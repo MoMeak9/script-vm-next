@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 1 篇：从 `1 + 2` 开始：亲手写出第一台 JSVM
 
 ## 1. 本文目标

@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 为什么“能跑 demo”不等于“语义已经正确”？
 
 ## 本章目标

@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 12 篇：完整最小 JSVM 实现与源码设计复盘
 
 ## 1. 本文目标

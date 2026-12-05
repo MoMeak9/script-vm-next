@@ -1,3 +1,8 @@
+---
+doc-kind: method
+authority: supporting
+---
+
 # 第 8 篇：函数调用：参数、返回值与调用帧
 
 ## 1. 本文目标

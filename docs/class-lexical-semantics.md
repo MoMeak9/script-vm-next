@@ -1,3 +1,8 @@
+---
+doc-kind: reference
+authority: supporting
+---
+
 # Class evaluation compatibility
 
 Class definitions now execute in a private lexical scope in the current VM frame. This preserves the enclosing `this`, `arguments`, `new.target`, and `super` when evaluating heritage and computed method names, including class definitions inside arrows and suspended generators. Helpers remain private and each class evaluation owns separate captured bindings. Named classes retain their immutable inner binding and its temporal dead zone during heritage and computed-key evaluation. Per-operation strictness preserves errors for invalid property writes, deletes, and unresolved assignments inside class expressions without making the surrounding script strict.

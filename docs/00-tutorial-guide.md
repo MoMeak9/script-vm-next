@@ -1,3 +1,9 @@
+---
+doc-kind: method
+authority: primary
+authority-id: method.architecture-tutorial
+---
+
 # 从零构建寄存器式 ScriptVM：教程导读
 
 ## 这套教程要解决的，不是“知道名词”，而是“把整条链路真正接起来”
