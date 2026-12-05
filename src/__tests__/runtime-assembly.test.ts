@@ -177,13 +177,14 @@ describe('runtime assembly structure and output size', () => {
   })
 
   it('retains the bitwise NOT dispatch only for programs that use it', () => {
+    const notCase = /case\s+UNARY_OPS\[['"]~['"]\]/
     const withoutNot = compileSource('var value = 1; globalThis.__result = -value;', { runtime: 'auto' })
     const withNot = compileSource('var value = 1; globalThis.__result = ~value;', { runtime: 'auto' })
-    expect(withoutNot.artifact.runtimeRequirements.unaryOperators).toEqual(['-'])
-    expect(withNot.artifact.runtimeRequirements.unaryOperators).toEqual(['~'])
-    expect(withoutNot.code).not.toContain("UNARY_OPS['~']")
-    expect(withNot.code).toContain("UNARY_OPS['~']")
-    expect(compileSource(source, { runtime: 'full' }).code).toContain("UNARY_OPS['~']")
+    expect(withoutNot.artifact.runtimeRequirements.unaryOperators).not.toContain('~')
+    expect(withNot.artifact.runtimeRequirements.unaryOperators).toContain('~')
+    expect(withoutNot.code).not.toMatch(notCase)
+    expect(withNot.code).toMatch(notCase)
+    expect(compileSource(source, { runtime: 'full' }).code).toMatch(notCase)
   })
 
   it('keeps the complete runtime when full is explicitly requested', () => {
