@@ -22,9 +22,26 @@ const PARSER_PLUGINS: parser.ParserPlugin[] = [
 ]
 
 export function parseSource(source: string, sourceType: 'module' | 'script' | 'unambiguous'): t.File {
-  return parser.parse(source, {
+  const file = parser.parse(source, {
     sourceType,
     plugins: PARSER_PLUGINS,
+  })
+  validateRegExpLiterals(file)
+  return file
+}
+
+// Babel does not check regular expression patterns. Pattern and flag errors
+// are early errors, so report them as parse-stage SyntaxErrors.
+function validateRegExpLiterals(file: t.File) {
+  traverse(file, {
+    RegExpLiteral(path) {
+      const { pattern, flags, loc } = path.node
+      try {
+        new RegExp(pattern, flags)
+      } catch (cause) {
+        throw Object.assign(new SyntaxError((cause as Error).message), { loc: loc?.start })
+      }
+    },
   })
 }
 

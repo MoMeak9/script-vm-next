@@ -112,6 +112,24 @@ describe('compileSource', () => {
     }
   })
 
+  it.each([
+    ['var r = /a{2,1}/;', 1],
+    ['var ok = 1;\nvar r = /(?<=a)?/;', 2],
+    ['var r = /[b-a]/;', 1],
+    ['var r = /a/gg;', 1],
+    ['var r = /\\u{110000}/u;', 1],
+  ])('rejects an invalid regular expression literal at parse time: %s', (source, line) => {
+    const error = diagnostic(source)
+    expect(error).toMatchObject({ code: 'SYNTAX_ERROR', stage: 'parse', filename: 'editor.js', line })
+    expect(error.cause).toBeInstanceOf(SyntaxError)
+  })
+
+  it('accepts valid ES2015 and later regular expression literals', () => {
+    for (const source of ['/a{1,2}/', '/[a-z]+/gi', '/\\u{1F600}/u', '/^x/y', '/(?<name>a)\\k<name>/', '/(?<=a)b/', '/./s', '/[\\]]/', '/a\\/b/']) {
+      expect(() => compileSource(`var r = ${source};`), source).not.toThrow()
+    }
+  })
+
   it('rejects top-level await in the standalone script API', () => {
     expect(diagnostic('await Promise.resolve(1);')).toMatchObject({
       code: 'SYNTAX_ERROR', stage: 'parse', filename: 'editor.js', line: 1,
