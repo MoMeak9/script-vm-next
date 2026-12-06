@@ -14,6 +14,7 @@ authority-id: reference.integrations
 | --- | --- | --- |
 | Node.js 订单计价模块接入 | [独立消费者案例](../examples/order-pricing/README.md)：安装 tarball，编译 ESM，CLI 打包本地模块，对比原生执行及固定预期 | 仓库维护的业务场景参考，覆盖 auto/full；不是外部生产案例 |
 | 浏览器本地编译与运行 | [Playground](playground.md)、[应用源码](../demo/src/)、[浏览器测试](../demo/e2e/) | 项目自身集成 `core` API 的实际应用；覆盖交互、诊断、停止与部分隔离边界 |
+| Vite 构建中保护选定入口 | [插件实现](../src/plugin/)、[Vite 构建回归](../src/__tests__/vite-plugin.test.ts)、[安装包验收脚本](../scripts/test-package.mjs) | 同一 fixture 开/关插件对比导出与副作用，`vite build --watch` 修改内联依赖后自动重建；仅入口模式，其他宿主见[构建工具插件规划](build-tool-plugins.md)；不是外部生产案例 |
 | npm 包在独立项目中的使用 | [安装包验收脚本](../scripts/test-package.mjs) | tarball 安装、ESM/CJS、类型声明及 CLI 验收；不等同于 npm 已发布 |
 
 ## 推进顺序
