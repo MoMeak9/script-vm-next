@@ -275,7 +275,9 @@ describe('Annex B variable statements', () => {
       var calls = 0;
       for (var q = (calls++, 'init') in {}) {}
       for (var k = 'start' in { a: 1 }) {}
-      globalThis.__result = [q, calls, k];
+      if (true) for (var single = 7 in {});
+      label: for (var labeled = 'l' in {}) continue label;
+      globalThis.__result = [q, calls, k, single, labeled];
     `)
   })
 })

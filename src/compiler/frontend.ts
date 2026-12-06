@@ -1919,11 +1919,14 @@ export function normalizeAst(file: t.File): t.File {
     },
 
     ForInStatement(path) {
-      // Annex B.3.6: a sloppy `for (var x = init in object)` evaluates and
-      // assigns the initializer once before the loop.
+      // Annex B.3.6: a sloppy `for (var x = init in object)` assigns the
+      // initializer once, before the object expression is evaluated.
       const left = path.node.left
       if (t.isVariableDeclaration(left) && left.kind === 'var' && left.declarations[0].init) {
-        path.insertBefore(t.variableDeclaration('var', [t.variableDeclarator(t.cloneNode(left.declarations[0].id), left.declarations[0].init)]))
+        path.node.right = t.sequenceExpression([
+          t.assignmentExpression('=', t.cloneNode(left.declarations[0].id) as t.LVal, left.declarations[0].init),
+          path.node.right,
+        ])
         left.declarations[0].init = null
       }
       // A host iterator preserves inherited enumeration, shadowing and deletion

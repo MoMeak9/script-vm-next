@@ -73,7 +73,6 @@ function __scriptvmRun(metadata, globalObject) {
   var intrinsicArrayPrototype = Array.prototype;
   var intrinsicObjectPrototype = Object.prototype;
   var intrinsicArraySlice = Array.prototype.slice;
-  var intrinsicStringSplit = String.prototype.split;
   function arraySlice(value, start) { return intrinsicReflectApply(intrinsicArraySlice, value, [start]); }
   // CreateDataProperty for interpreter-owned arrays: unlike [[Set]] or push, it
   // never reaches setters or read-only properties a program adds to
@@ -193,8 +192,21 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
   // GlobalDeclarationInstantiation for script output (ECMA-262 CanDeclareGlobal*,
   // HasRestrictedGlobalProperty and CreateGlobal*Binding). The VM keeps lexical
   // declarations private, so only restricted global properties are checked.
+  // Splits by hand: String.prototype.split would consult Symbol.split, which an
+  // earlier script could have replaced.
   function globalNameList(names) {
-    return names === '' ? [] : intrinsicReflectApply(intrinsicStringSplit, names, [',']);
+    var list = [];
+    var current = '';
+    for (var i = 0; i < names.length; i++) {
+      if (names[i] === ',') {
+        appendOwn(list, current);
+        current = '';
+      } else {
+        current += names[i];
+      }
+    }
+    if (names !== '') appendOwn(list, current);
+    return list;
   }
   function globalDeclarationCheck(lexicalList, functionList, varList) {
     var lexicalNames = globalNameList(lexicalList), functionNames = globalNameList(functionList), varNames = globalNameList(varList);

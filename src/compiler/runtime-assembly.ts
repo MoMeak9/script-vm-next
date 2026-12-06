@@ -17,7 +17,7 @@ const generate: typeof generateModule = typeof generateModule === 'function'
 // compilation instead of accidentally becoming a lookup on the execution host.
 const HOST_BINDINGS = new Set([
   'Array', 'Error', 'Function', 'Object', 'Proxy', 'ReferenceError', 'Reflect',
-  'String', 'Symbol', 'SyntaxError', 'TypeError', 'WeakMap', 'WeakSet', 'arguments', 'undefined',
+  'Symbol', 'SyntaxError', 'TypeError', 'WeakMap', 'WeakSet', 'arguments', 'undefined',
 ])
 const EXECUTORS = new Map([
   ['executeSync', 'sync'], ['executeAsync', 'async'],
