@@ -50,11 +50,14 @@ export const withRuntimeSource = `
     withPut(reference, value, strict, write);
     return prefix ? value : previous;
   }
-  function withCallee(object, name, strict, read) {
+  // Callee records carry the receiver: the with object that resolved the
+  // name, or undefined for an ordinary binding.
+  function withCalleeOf(callee) {
+    return { callee: callee, receiver: undefined };
+  }
+  function withCallee(object, name, strict, readRecord) {
     var reference = withReference(object, name);
-    return reference
-      ? { callee: withRead(reference, strict), receiver: reference.object }
-      : { callee: read(), receiver: undefined };
+    return reference ? { callee: withRead(reference, strict), receiver: reference.object } : readRecord();
   }
   function withInvoke(target) {
     return intrinsicReflectApply(target.callee, target.receiver, arraySlice(arguments, 1));

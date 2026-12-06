@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as vm from 'node:vm'
 import { compileSource } from '../core'
 import { expectEquivalent } from './differential'
+import { compileToCjsModule, runIifeCode } from './helpers'
 
 describe('with statement identifier resolution', () => {
   it('reads and writes object properties and falls back to outer bindings', () => {
@@ -90,6 +91,49 @@ describe('with statement identifier resolution', () => {
     `)
   })
 
+  it('passes the resolving with object as the receiver for every call form', () => {
+    expectEquivalent(`
+      var args = [1, 2];
+      var o = { tag: 'o', f: function () { return this === o ? 'o' : this === globalThis ? 'global' : 'other'; } };
+      var outer = { tag: 'outer', g: function () { return this.tag; } };
+      var results = [];
+      with (o) {
+        results.push(f(...args), f?.(), f\`template\`, (f)());
+        with ({}) { results.push(f(), f(...args), f\`nested\`); }
+      }
+      with (outer) { with ({}) { with ({ unrelated: 1 }) { results.push(g()); } } }
+      function plain() { return this === globalThis; }
+      with (o) { results.push(plain(), plain(...args)); }
+      globalThis.__result = results;
+    `)
+  })
+
+  it('does not resolve compiler-inserted undefined values through the object', () => {
+    expectEquivalent(`
+      var u = undefined, object = null, call = null;
+      var results;
+      with ({ undefined: 42 }) { results = [object?.x, call?.(), u, undefined]; }
+      globalThis.__result = results;
+    `)
+  })
+
+  it('combines with labels, loops, try/finally and generators', () => {
+    expectEquivalent(`
+      var log = [];
+      outer: for (var i = 0; i < 3; i++) {
+        with ({ i: 'shadow', limit: 1 }) {
+          try {
+            if (i === 'shadow') { log.push('shadowed'); continue outer; }
+          } finally { log.push('finally ' + limit); }
+        }
+      }
+      function* gen() { with ({ value: 'yielded' }) { var received = yield value; yield received + value; } }
+      var it = gen();
+      log.push(it.next().value, it.next('sent ').value, i);
+      globalThis.__result = log;
+    `)
+  })
+
   it('throws TypeError for null and undefined objects and boxes primitives', () => {
     expectEquivalent(`
       var results = [];
@@ -151,6 +195,14 @@ describe('with statement specification oracle', () => {
     const context = vm.createContext({})
     vm.runInContext(compileSource(source).code, context)
     expect(structuredClone(context.__result)).toEqual(['assigned', 'outer'])
+  })
+
+  // ES module source is strict, so `with` can only appear in script and
+  // CommonJS output; a CommonJS dependency of an ES module is a native import.
+  it('runs with statements in actual IIFE and CommonJS output', () => {
+    const source = 'var scope = { value: 2, method() { return this.value; } }; var out; with (scope) { value += 1; out = [value, method()]; }'
+    expect(runIifeCode(compileSource(source + ' __result = out;').code).__result).toEqual([3, 3])
+    expect(compileToCjsModule({ 'entry.cjs': source + ' module.exports = out;' })).toEqual([3, 3])
   })
 })
 
