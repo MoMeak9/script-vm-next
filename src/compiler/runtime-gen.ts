@@ -247,37 +247,37 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     try {
       return { value: intrinsicEval(code) };
     } catch (error) {
-      if (error instanceof intrinsicEvalError) return null;
+      // EvalError: dynamic evaluation is forbidden. SyntaxError: the generated
+      // helper is invalid for this name (for example a strict reserved word).
+      if (error instanceof intrinsicEvalError || error instanceof intrinsicSyntaxError) return null;
       throw error;
     }
   }
   function readHostLexical(name) {
-    var result = hostEvaluate(name);
+    var result = name === 'arguments' || name === 'eval' ? null : hostEvaluate(name);
     if (result === null) throw new intrinsicReferenceError(name + ' is not defined');
     return result.value;
   }
   function typeofGlobal(name) {
     if (name in globalObject) return typeof globalObject[name];
-    var result = hostEvaluate('typeof ' + name);
+    var result = name === 'arguments' || name === 'eval' ? null : hostEvaluate('typeof ' + name);
     return result === null ? 'undefined' : result.value;
   }
-  var hostLexicalSetters = intrinsicObjectCreate(null);
-  // Returns true when a host lexical binding received the value. A strict
-  // setter throws ReferenceError for a name the host never declared.
+  var hostLexicalWriters = intrinsicObjectCreate(null);
+  // Returns true when a host lexical binding received the value. Inside the
+  // generated functions, arguments and eval name the function's own bindings,
+  // so they never resolve to a host declaration.
   function writeHostLexical(name, value) {
-    var setter = hostLexicalSetters[name];
-    if (setter === undefined) {
-      var created = hostEvaluate("(function (value) { 'use strict'; " + name + ' = value; })');
-      setter = hostLexicalSetters[name] = created === null ? null : created.value;
+    if (name === 'arguments' || name === 'eval') return false;
+    var writer = hostLexicalWriters[name];
+    if (writer === undefined) {
+      var declared = hostEvaluate('(function () { try { ' + name + '; return true; } catch (error) { return false; } })');
+      var setter = hostEvaluate('(function (value) { ' + name + ' = value; })');
+      writer = hostLexicalWriters[name] = declared === null || setter === null ? null : { declared: declared.value, set: setter.value };
     }
-    if (setter === null) return false;
-    try {
-      setter(value);
-      return true;
-    } catch (error) {
-      if (error instanceof intrinsicReferenceError) return false;
-      throw error;
-    }
+    if (writer === null || !writer.declared()) return false;
+    writer.set(value);
+    return true;
   }
 
   function writeGlobal(name, value, strict) {
