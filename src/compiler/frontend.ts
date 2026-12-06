@@ -1600,6 +1600,21 @@ export function normalizeAst(file: t.File): t.File {
   }
   let templateSiteCounter = 0
 
+  // Record the script's own top-level declarations before desugaring adds
+  // compiler temporaries, for GlobalDeclarationInstantiation in script output.
+  if (file.program.sourceType === 'script') {
+    traverse(file, { Program(path) {
+      const declarations = { vars: [] as string[], functions: [] as string[], lexicals: [] as string[] }
+      for (const [name, binding] of Object.entries(path.scope.bindings)) {
+        if (binding.kind === 'var') declarations.vars.push(name)
+        else if (binding.kind === 'hoisted') declarations.functions.push(name)
+        else if (binding.kind === 'let' || binding.kind === 'const') declarations.lexicals.push(name)
+      }
+      file.program.extra = { ...file.program.extra, vmGlobalDeclarations: declarations }
+      path.stop()
+    } })
+  }
+
   inferFunctionNames(file)
 
   // Normalize parameters before object/class visitors move their method bodies.
@@ -1904,6 +1919,16 @@ export function normalizeAst(file: t.File): t.File {
     },
 
     ForInStatement(path) {
+      // Annex B.3.6: a sloppy `for (var x = init in object)` assigns the
+      // initializer once, before the object expression is evaluated.
+      const left = path.node.left
+      if (t.isVariableDeclaration(left) && left.kind === 'var' && left.declarations[0].init) {
+        path.node.right = t.sequenceExpression([
+          t.assignmentExpression('=', t.cloneNode(left.declarations[0].id) as t.LVal, left.declarations[0].init),
+          path.node.right,
+        ])
+        left.declarations[0].init = null
+      }
       // A host iterator preserves inherited enumeration, shadowing and deletion
       // semantics while the VM still executes every user-visible loop body.
       path.replaceWith(t.forOfStatement(
@@ -2049,9 +2074,21 @@ export function normalizeAst(file: t.File): t.File {
     },
     CatchClause(path) {
       if (path.node.param && t.isIdentifier(path.node.param)) {
+        const name = path.node.param.name
+        // Annex B.3.5: `var e` in `catch (e)` initializes the parameter but
+        // still declares `e` in the enclosing var scope, which renaming the
+        // parameter's binding would otherwise remove.
+        let redeclared = false
+        path.get('body').traverse({
+          Function(inner) { inner.skip() },
+          VariableDeclaration(declaration) {
+            if (declaration.node.kind === 'var' && declaration.node.declarations.some(item => t.isIdentifier(item.id, { name }))) redeclared = true
+          },
+        })
         const nextName = nextId()
-        sourceNames.set(nextName, path.node.param.name)
-        path.scope.rename(path.node.param.name, nextName)
+        sourceNames.set(nextName, name)
+        path.scope.rename(name, nextName)
+        if (redeclared) declareTempBindings(path, [t.identifier(name)])
       }
     },
   })

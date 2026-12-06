@@ -27,6 +27,8 @@ class ScopeFrame {
   runtimeDepth: number
   bindings = new Map<string, ScopeBinding>()
   localSlots: number[] = []
+  // Script-root var/function names that live on the global object instead.
+  globalNames?: Set<string>
 
   constructor(builder: FunctionBuilder, parent?: ScopeFrame) {
     this.builder = builder
@@ -58,6 +60,8 @@ class FunctionBuilder {
   simpleParameters = true
   argumentsSlot?: number
   annexBFunctions = new WeakSet<t.FunctionDeclaration>()
+  // Names of the Annex B var bindings synthesized for block-level functions.
+  annexBNames = new Set<string>()
   nestingDepth: number
 
   constructor(
@@ -122,6 +126,7 @@ class FunctionBuilder {
     while (current) {
       const binding = current.bindings.get(name)
       if (binding) {
+        if (current.globalNames?.has(name)) return { kind: 'global', name }
         return { kind: 'slot', depth: scope.runtimeDepth - current.runtimeDepth, slot: binding.slot }
       }
       current = current.parent
@@ -154,7 +159,7 @@ class FunctionBuilder {
 class ModuleLowerer {
   functions: FunctionBuilder[] = []
 
-  constructor(private readonly exportsIdentifier = '__exports') {}
+  constructor(private readonly exportsIdentifier = '__exports', private readonly scriptGlobals = false) {}
 
   compile(file: t.File): LoweredProgram {
     const entry = this.compileProgram(file.program)
@@ -183,7 +188,23 @@ class ModuleLowerer {
     })
     this.predeclareFunctionBindings(program.body, builder)
     this.predeclareLexicalBindings(program.body, builder, builder.rootScope)
-    this.emitHoistedFunctions(program.body, builder, builder.rootScope)
+    const declarations = program.extra?.vmGlobalDeclarations as { vars: string[]; functions: string[]; lexicals: string[] } | undefined
+    if (this.scriptGlobals && !builder.module && declarations) {
+      // GlobalDeclarationInstantiation: the script's own var and function
+      // declarations are global object properties; lexical ones stay private.
+      const isRootVar = (name: string) => builder.rootScope.bindings.get(name)?.kind === 'var'
+      const functions = declarations.functions.filter(name => builder.rootScope.bindings.get(name)?.kind === 'function')
+      const vars = [...declarations.vars, ...builder.annexBNames]
+        .filter((name, index, names) => isRootVar(name) && names.indexOf(name) === index && !functions.includes(name))
+      builder.rootScope.globalNames = new Set([...functions, ...vars])
+      if (builder.rootScope.globalNames.size || declarations.lexicals.length) {
+        this.callIntrinsic('GlobalDeclarationCheck', [declarations.lexicals, functions, vars], builder)
+      }
+      this.emitHoistedFunctions(program.body, builder, builder.rootScope)
+      if (vars.length) this.callIntrinsic('GlobalVarDeclarations', [vars], builder)
+    } else {
+      this.emitHoistedFunctions(program.body, builder, builder.rootScope)
+    }
     for (const statement of program.body) {
       this.compileStatement(statement, builder, builder.rootScope)
     }
@@ -269,6 +290,7 @@ class ModuleLowerer {
           else if (!builder.strict && !statement.async && !statement.generator && !blocked.has(statement.id.name)) {
             builder.declareBinding(builder.rootScope, statement.id.name, 'var')
             builder.annexBFunctions.add(statement)
+            builder.annexBNames.add(statement.id.name)
           }
         }
         return
@@ -360,6 +382,12 @@ class ModuleLowerer {
     for (const fn of hoisted) {
       const functionId = this.compileNestedFunction(fn, builder, scope)
       const binding = builder.resolve(scope, fn.id!.name)
+      if (binding.kind === 'global') {
+        const reg = builder.allocReg()
+        builder.emit({ op: 'make_function', dst: reg, functionId })
+        this.callIntrinsic('DefineGlobalFunction', [binding.name], builder, [reg])
+        continue
+      }
       if (binding.kind !== 'slot') {
         throw new Error(`Hoisted function binding '${fn.id!.name}' is not a slot`)
       }
@@ -373,6 +401,22 @@ class ModuleLowerer {
     }
   }
 
+  /** Call a runtime intrinsic with literal arguments (strings, or string
+   * lists joined by commas) followed by already computed registers. */
+  private callIntrinsic(name: string, literals: (string | string[])[], builder: FunctionBuilder, registers: number[] = []): number {
+    const callee = builder.allocReg()
+    builder.emit({ op: 'load_global', dst: callee, name: `@script-vm/intrinsic/${name}` })
+    // Name lists travel as one comma-joined constant (identifiers cannot
+    // contain commas), so they need no array opcodes in the runtime.
+    const args = literals.map(value => this.compileExpression(
+      t.stringLiteral(Array.isArray(value) ? value.join(',') : value), builder, builder.rootScope))
+    const dst = builder.allocReg()
+    const thisReg = builder.allocReg()
+    builder.emit({ op: 'load_undefined', dst: thisReg })
+    builder.emit({ op: 'call', dst, callee, thisReg, args: [...args, ...registers] })
+    return dst
+  }
+
   private compileStatement(statement: t.Statement, builder: FunctionBuilder, scope: ScopeFrame, statementLabels: string[] = []) {
     if (t.isFunctionDeclaration(statement)) {
       if (builder.annexBFunctions.has(statement) && statement.id) {
@@ -381,7 +425,11 @@ class ModuleLowerer {
         const value = builder.allocReg()
         if (lexical.kind !== 'slot') throw new Error('Missing block function binding')
         builder.emit({ op: 'load_slot', dst: value, depth: lexical.depth, slot: lexical.slot })
-        builder.emit({ op: 'store_slot', depth: scope.runtimeDepth - builder.rootScope.runtimeDepth, slot: outer.slot, src: value })
+        if (builder.rootScope.globalNames?.has(statement.id.name)) {
+          builder.emit({ op: 'store_global', strict: builder.strict, name: statement.id.name, src: value })
+        } else {
+          builder.emit({ op: 'store_slot', depth: scope.runtimeDepth - builder.rootScope.runtimeDepth, slot: outer.slot, src: value })
+        }
       }
       return
     }
@@ -415,6 +463,14 @@ class ModuleLowerer {
           throw new Error('Destructuring declarations are not supported in script-vm-next v0.1')
         }
         const binding = builder.resolve(scope, declaration.id.name)
+        if (binding.kind === 'global' && statement.kind === 'var') {
+          // A script-root var lives on the global object: PutValue its initializer.
+          if (declaration.init) {
+            const init = this.compileExpression(declaration.init, builder, scope)
+            builder.emit({ op: 'store_global', strict: builder.strict, name: binding.name, src: init })
+          }
+          continue
+        }
         if (binding.kind !== 'slot') {
           throw new Error(`Declaration target '${declaration.id.name}' is not a local slot`)
         }
@@ -953,7 +1009,9 @@ class ModuleLowerer {
         // Declarative bindings (var, let, parameters, catch, arguments) are not
         // deletable. Other non-references are evaluated and yield true.
         if (t.isIdentifier(expression.argument)) {
-          return this.loadLiteral(builder.resolve(scope, expression.argument.name).kind === 'global', builder)
+          const binding = builder.resolve(scope, expression.argument.name)
+          if (binding.kind !== 'global') return this.loadLiteral(false, builder)
+          return this.callIntrinsic('DeleteGlobal', [binding.name], builder)
         }
         this.compileExpression(expression.argument as t.Expression, builder, scope)
         return this.loadLiteral(true, builder)
@@ -1309,7 +1367,7 @@ class ModuleLowerer {
   }
 }
 
-export function lowerToIR(file: t.File, exportsIdentifier = '__exports'): LoweredProgram {
-  const lowerer = new ModuleLowerer(exportsIdentifier)
+export function lowerToIR(file: t.File, exportsIdentifier = '__exports', scriptGlobals = false): LoweredProgram {
+  const lowerer = new ModuleLowerer(exportsIdentifier, scriptGlobals)
   return lowerer.compile(file)
 }

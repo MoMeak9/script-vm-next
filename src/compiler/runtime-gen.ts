@@ -45,6 +45,8 @@ function __scriptvmRun(metadata, globalObject) {
   var intrinsicWeakSet = WeakSet;
   var intrinsicTypeError = TypeError;
   var intrinsicReferenceError = ReferenceError;
+  var intrinsicSyntaxError = SyntaxError;
+  var intrinsicObjectIsExtensible = Object.isExtensible;
   var intrinsicReflect = Reflect;
   var intrinsicReflectApply = Reflect.apply;
   var intrinsicReflectConstruct = Reflect.construct;
@@ -132,6 +134,13 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
   ${objectRuntimeSource}
   function toTemplateString(value) { return \`\${value}\`; }
   function readGlobal(name) {
+    // Ordinary globals (including script var bindings) skip the intrinsic
+    // switch, and the existence check only matters when the read is undefined.
+    if (name.charCodeAt(0) !== 64) {
+      var value = globalObject[name];
+      if (value === undefined && !(name in globalObject)) throw new intrinsicReferenceError(name + ' is not defined');
+      return value;
+    }
     switch (name) {
       case '@script-vm/intrinsic/Object': return compilerObject;
       case '@script-vm/intrinsic/WeakMap': return intrinsicWeakMap;
@@ -154,6 +163,10 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       case '@script-vm/intrinsic/Apply': return iteratorIntrinsicApply;
       case '@script-vm/intrinsic/Construct': return iteratorIntrinsicConstruct;
       case '@script-vm/intrinsic/GetTemplateObject': return getTemplateObject;
+      case '@script-vm/intrinsic/GlobalDeclarationCheck': return globalDeclarationCheck;
+      case '@script-vm/intrinsic/DefineGlobalFunction': return defineGlobalFunction;
+      case '@script-vm/intrinsic/GlobalVarDeclarations': return globalVarDeclarations;
+      case '@script-vm/intrinsic/DeleteGlobal': return deleteGlobal;
       case '@script-vm/intrinsic/WithObject': return withObject;
       case '@script-vm/intrinsic/WithReference': return withReference;
       case '@script-vm/intrinsic/WithRead': return withRead;
@@ -172,10 +185,74 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       case '@script-vm/intrinsic/ObjectSpread': return objectSpread;
       case '@script-vm/intrinsic/ObjectSuperReference': return objectSuperReference;
       case '@script-vm/intrinsic/ObjectSuperDelete': return objectSuperDelete;
-      default:
-        if (!(name in globalObject)) throw new intrinsicReferenceError(name + ' is not defined');
-        return globalObject[name];
+      default: throw new intrinsicReferenceError(name + ' is not defined');
     }
+  }
+
+  // GlobalDeclarationInstantiation for script output (ECMA-262 CanDeclareGlobal*,
+  // HasRestrictedGlobalProperty and CreateGlobal*Binding). The VM keeps lexical
+  // declarations private, so only restricted global properties are checked.
+  // Splits by hand: String.prototype.split would consult Symbol.split, which an
+  // earlier script could have replaced.
+  function globalNameList(names) {
+    var list = [];
+    var current = '';
+    for (var i = 0; i < names.length; i++) {
+      if (names[i] === ',') {
+        appendOwn(list, current);
+        current = '';
+      } else {
+        current += names[i];
+      }
+    }
+    if (names !== '') appendOwn(list, current);
+    return list;
+  }
+  function globalDeclarationCheck(lexicalList, functionList, varList) {
+    var lexicalNames = globalNameList(lexicalList), functionNames = globalNameList(functionList), varNames = globalNameList(varList);
+    for (var i = 0; i < lexicalNames.length; i++) {
+      var restricted = intrinsicObjectGetOwnPropertyDescriptor(globalObject, lexicalNames[i]);
+      if (restricted && !restricted.configurable) throw new intrinsicSyntaxError("Identifier '" + lexicalNames[i] + "' has already been declared");
+    }
+    for (i = 0; i < functionNames.length; i++) {
+      var existing = intrinsicObjectGetOwnPropertyDescriptor(globalObject, functionNames[i]);
+      var allowed = existing === undefined ? intrinsicObjectIsExtensible(globalObject)
+        : existing.configurable || ('value' in existing && existing.writable && existing.enumerable);
+      if (!allowed) throw new intrinsicTypeError("Cannot declare global function '" + functionNames[i] + "'");
+    }
+    for (i = 0; i < varNames.length; i++) {
+      if (intrinsicObjectGetOwnPropertyDescriptor(globalObject, varNames[i]) === undefined && !intrinsicObjectIsExtensible(globalObject)) {
+        throw new intrinsicTypeError("Cannot declare global variable '" + varNames[i] + "'");
+      }
+    }
+  }
+  function defineGlobalFunction(name, value) {
+    var existing = intrinsicObjectGetOwnPropertyDescriptor(globalObject, name);
+    var descriptor = intrinsicObjectCreate(null);
+    descriptor.value = value;
+    if (existing === undefined || existing.configurable) {
+      descriptor.writable = true;
+      descriptor.enumerable = true;
+      descriptor.configurable = false;
+    }
+    intrinsicObjectDefineProperty(globalObject, name, descriptor);
+    intrinsicReflectSet(globalObject, name, value);
+  }
+  function globalVarDeclarations(list) {
+    var names = globalNameList(list);
+    for (var i = 0; i < names.length; i++) {
+      if (intrinsicObjectGetOwnPropertyDescriptor(globalObject, names[i]) === undefined && intrinsicObjectIsExtensible(globalObject)) {
+        var descriptor = intrinsicObjectCreate(null);
+        descriptor.value = undefined;
+        descriptor.writable = true;
+        descriptor.enumerable = true;
+        descriptor.configurable = false;
+        intrinsicObjectDefineProperty(globalObject, names[i], descriptor);
+      }
+    }
+  }
+  function deleteGlobal(name) {
+    return intrinsicReflectDelete(globalObject, name);
   }
 
   function writeGlobal(name, value, strict) {
