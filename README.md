@@ -82,6 +82,29 @@ const code = transform('./input.js', { format: 'iife' })
 
 The file API supports `format: 'auto' | 'iife' | 'esm' | 'cjs'`, `runtime: 'auto' | 'full'` (default `auto`), `bundle` (default `true`), `external: string[]`, and `debug`. Automatic format detection considers filename extensions and module syntax. See the [compatibility matrix](docs/compatibility.md) for the current module-loading and output-format boundaries. The reserved `obfuscate` option is not implemented and is rejected.
 
+The result of `compile` also carries `watchFiles`: the absolute real paths of the entry, every inlined dependency, natively imported `file:` dependencies whose module type was read, and the `package.json` files that decided module format or package resolution. Build tools register these with their watcher. A file whose absence affected resolution (for example, a closer `node_modules` package created later) is not listed.
+
+## Vite plugin: protected entries
+
+```js
+// vite.config.mjs
+import { scriptVmNext } from '@momeak/script-vm-next/vite'
+
+export default {
+  plugins: [scriptVmNext({ entries: ['src/protected.mjs'] })],
+}
+```
+
+`scriptVmNext({ entries, runtime?, external?, debug? })` takes over each listed disk entry, resolved against the Vite root, when Vite loads it. It calls `compile(entry, null, { format: 'esm', runtime, external, debug })` and hands the returned ESM code to Vite as that module. Nothing is written beside the sources. Each entry is virtualized together with the dependencies the file API inlines, and every path in `watchFiles` is registered with the host watcher: `vite build --watch` rebuilds the entry when an inlined dependency or a relevant `package.json` changes. Within one build process, an entry is recompiled only when the content of one of its `watchFiles` changes. Other modules in the build are not changed.
+
+This first release provides `mode: 'entry'` only, with these boundaries:
+
+- Imports inside a protected entry use the file API's Node resolution, not the host's. Vite `resolve.alias`, virtual modules, and plugins or loaders that transform sources (TypeScript, JSX, CSS imports) do not apply to the entry or its inlined dependencies.
+- CommonJS files, `node:` builtins and `external` specifiers remain native imports that the host resolves and bundles.
+- The generated code has no source map yet; the plugin reports an empty map.
+- Vite production builds and `vite build --watch` are verified against unprotected builds of the same fixture. Rollup, webpack, esbuild, Rspack and Babel adapters, per-module virtualization and dev-server HMR are planned in the [build-tool plugin roadmap](docs/build-tool-plugins.md) (Simplified Chinese).
+- The plugin depends on [unplugin](https://github.com/unjs/unplugin) and needs Node.js ^20.19 or >=22.12, like Vite 7 and later.
+
 ## CLI
 
 After installation:

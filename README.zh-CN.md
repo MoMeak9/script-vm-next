@@ -82,6 +82,29 @@ const code = transform('./input.js', { format: 'iife' })
 
 文件 API 支持 `format: 'auto' | 'iife' | 'esm' | 'cjs'`、`runtime: 'auto' | 'full'`（默认为 `auto`）、`bundle`（默认为 `true`）、`external: string[]` 和 `debug`。自动格式检测会结合文件扩展名与模块语法。模块加载和输出格式的当前边界见[兼容性矩阵（英文）](docs/compatibility.md)。预留的 `obfuscate` 选项尚未实现，传入后会被拒绝。
 
+`compile` 的返回值还包含 `watchFiles`：入口、所有被内联的依赖、已读取其模块类型的原生 `file:` 依赖，以及决定模块格式或包解析结果的 `package.json`，均为绝对真实路径。构建工具把这些文件注册到自己的 watcher。因文件“不存在”而影响解析的路径（例如之后新建的更近一层 `node_modules` 包）不会列出。
+
+## Vite 插件：受保护入口
+
+```js
+// vite.config.mjs
+import { scriptVmNext } from '@momeak/script-vm-next/vite'
+
+export default {
+  plugins: [scriptVmNext({ entries: ['src/protected.mjs'] })],
+}
+```
+
+`scriptVmNext({ entries, runtime?, external?, debug? })` 按 Vite root 解析所列的磁盘入口，并在 Vite 加载这些入口时接管它们：调用 `compile(entry, null, { format: 'esm', runtime, external, debug })`，把返回的 ESM 代码作为该模块交给 Vite，不会在源码旁写入任何文件。每个入口连同文件 API 内联的依赖一起虚拟化；`watchFiles` 中的每个路径都会注册到宿主 watcher，因此在 `vite build --watch` 中，被内联的依赖或相关 `package.json` 变化时入口会自动重建。同一构建进程内，只有 `watchFiles` 中某个文件的内容变化时才会重新编译该入口。构建中的其他模块保持不变。
+
+首个版本只提供 `mode: 'entry'`，适用范围如下：
+
+- 受保护入口内部的 import 沿用文件 API 的 Node 解析规则，而不是宿主的解析。Vite `resolve.alias`、虚拟模块，以及转换源码的插件或 loader（TypeScript、JSX、CSS 导入等）不作用于入口及其内联依赖。
+- CommonJS 文件、`node:` 内置模块和 `external` 指定的模块保留为原生 import，由宿主解析和打包。
+- 生成代码暂无 source map，插件向宿主报告空映射。
+- 已用同一 fixture 对比开启与关闭插件的产物，验证 Vite 生产构建与 `vite build --watch`。Rollup、webpack、esbuild、Rspack、Babel 适配、逐模块虚拟化和开发服务器 HMR 见[构建工具插件规划](docs/build-tool-plugins.md)。
+- 插件依赖 [unplugin](https://github.com/unjs/unplugin)，需要 Node.js ^20.19 或 >=22.12，与 Vite 7 及以上版本一致。
+
 ## 命令行
 
 安装后可以运行：
