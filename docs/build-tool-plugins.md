@@ -6,7 +6,7 @@ authority-id: method.build-tool-plugins
 
 # 构建工具插件规划 / Build-tool plugin roadmap
 
-本页是**设计与路线图**,跟踪 [issue #48](https://github.com/MoMeak9/script-vm-next/issues/48)。已交付:Phase 1 首个 PR(`@momeak/script-vm-next/vite` 的 `mode: 'entry'`,以及文件 API 返回的 `watchFiles`)、Phase 0 全部三项(字符串级模块 API `compileModule()`、source map v3、共享运行时);它们的权威用法与适用范围见[项目 README](../README.md#module-source-api-nodejs)。其余插件包、API 与阶段仍为计划状态,实现落地并通过下文验收前,不得宣称已支持对应宿主(Rollup、webpack、esbuild、Rspack、Babel)或逐模块模式。
+本页是**设计与路线图**,跟踪 [issue #48](https://github.com/MoMeak9/script-vm-next/issues/48)。已交付:Phase 1(Vite、Rollup、webpack、esbuild、Rspack 五个宿主的 `mode: 'entry'`,以及文件 API 返回的 `watchFiles`)、Phase 0 全部三项(字符串级模块 API `compileModule()`、source map v3、共享运行时);它们的权威用法与适用范围见[项目 README](../README.md#build-tool-plugins-protected-entries)。其余阶段仍为计划状态,实现落地并通过下文验收前,不得宣称已支持逐模块模式、Vite dev HMR 或 Babel 插件。
 
 目标:让 `@momeak/script-vm-next` 以插件形式进入主流构建流(Vite、webpack、Rollup、esbuild、Rspack、Babel),在构建期把选定的 JavaScript 模块虚拟化为字节码 + 运行时产物,而不要求使用方手写编译脚本。
 
@@ -50,7 +50,7 @@ authority-id: method.build-tool-plugins
 
 - 插件内核 `src/plugin/unplugin.ts`,Vite 入口 `src/plugin/vite.ts`,包导出 `./vite`(ESM 由 `scripts/build.mjs` 经 esbuild 生成 `dist/vite.mjs` 并链接包自身的 `index.mjs`;CJS 为 `dist/cjs/plugin/vite.js`)。
 - `entries` 中的磁盘 JS 入口在宿主 `load` 时调用 `compile(entry, null, { format: 'esm' })`,返回代码交宿主生成 chunk,不在源码目录写 `.vm.*`。沿用文件 API 的解析规则:宿主 alias、虚拟模块与上游 loader 不作用于入口及其内联依赖;CommonJS、`node:` 与 `external` 保留为原生 import 交宿主。
-- `compile()` 返回 `watchFiles`(入口、内联依赖、被读取类型的原生 `file:` 依赖、影响格式或包解析的 `package.json`),插件逐一 `addWatchFile`;同一插件实例内按全部输入的内容 hash 缓存,`watchChange` 时失效(跨进程的选项/编译器版本缓存键属于 Phase 1 后续)。
+- `compile()` 返回 `watchFiles`(入口、内联依赖、被读取类型的原生 `file:` 依赖、影响格式或包解析的 `package.json`),插件逐一 `addWatchFile`;按全部输入的内容 hash 缓存,`watchChange` 时失效。
 - 验收(`src/__tests__/vite-plugin.test.ts`):同一 fixture 开/关插件,比较默认导出、命名导出与副作用顺序;`vite build --watch` 只改叶子,入口自动重建,结果 `2 → 7`,源目录无额外文件;内联依赖编译失败后,在 watch 中修复即自动重建(Vite 8 保留上一次构建的 watch 文件);CommonJS 依赖经宿主打包后行为与原生一致。去掉 `addWatchFile` 后 watch 用例超时,证明用例依赖该注册。`pnpm test:package` 从实际 tarball 以 ESM `import` 与 CJS `require` 加载 `./vite`。
 
 ### Phase 0 — 编译器基础设施(与首个 PR 并行)
@@ -67,10 +67,13 @@ authority-id: method.build-tool-plugins
   - 实现:`createSharedRuntime({ runtime: 'full' | 'auto', requirements })`(`shared-runtime.ts`)把自包含的 `__scriptvmRun` 输出为 ES 模块,`auto` 用 `mergeRuntimeRequirements()` 的并集经 `assembleRuntimeSource()` 裁剪;两个导出都是函数声明,循环实例化期间可用。`compileModule` 的 `sharedRuntime: 'import'` + `runtimeImport` 让 `pack.ts` 不内嵌解释器,首个 import 请求共享运行时,执行前校验其能力覆盖本模块需求,缺失时抛错指出缺少项。
   - 验收(`src/__tests__/shared-runtime.test.ts`):两个顶层同名状态的模块(算术、异步生成器)共享 `full` 与并集 `auto` 运行时,结果与原生一致、各自状态隔离、所有文件合计 1 份解释器;Vite 打包三者后产物仍只有 1 份解释器且结果一致;只按算术模块需求生成的 `auto` 运行时会让生成器模块在执行前报出缺少 `functionKinds:async-generator`。
 
-### Phase 1 后续 — 五个打包器的入口模式(计划)
+### Phase 1 后续 — 五个打包器的入口模式(已交付)
 
 - 暴露 Vite / Rollup / webpack / esbuild / Rspack 适配入口与类型声明,统一 `include`、`exclude`、`runtime` 和 `sourcemap`;缓存按入口依赖、编译选项及编译器版本失效;esbuild 通过原生 `watchFiles` 接入隐藏依赖(见 [unplugin 宿主能力表](https://unplugin.unjs.io/guide/#supported-context))。
 - 每个宿主提供最小配置,共用一套业务 fixture;从实际 npm tarball 安装插件,构建并执行产物,对比原生/VM 的导出和副作用,记录产物字节数与构建耗时。外部共享依赖的用例另验单例状态和产物搬迁后的解析。
+- 实现:`src/plugin/{vite,rollup,webpack,esbuild,rspack}.ts` 共用 `unplugin.ts` 内核,`scripts/build.mjs` 以 esbuild 拆出共享 chunk 生成各 ESM 入口,包导出 `./vite`、`./rollup`、`./webpack`、`./esbuild`、`./rspack`。`entries` 之外新增 `include`/`exclude`(相对 root 的 glob 或匹配绝对路径的正则);`loadInclude` 让 webpack/Rspack 只把命中模块交给插件 loader;缓存为进程级,键含编译器版本与选项,并按全部输入内容 hash 校验。新增编译选项 `preserveExternals`,插件开启后 `external` 中的 specifier 原样保留、编译期不解析,宿主可将其保持 external 并与普通模块共享实例,产物也可搬迁。
+- 验收:`pnpm test:plugins`(`scripts/test-plugins.mjs` + `scripts/plugin-hosts/run.mjs`,CI 的 Node.js 24 job 运行并上传 `artifacts/plugin-hosts.json`)在独立目录安装实际 tarball 与 Vite 8.3.2、Rollup 4.68.8、webpack 5.113.0、Rspack 2.3.3、esbuild 0.28.2,每个宿主在独立进程中开/关插件构建同一业务 fixture(受保护入口内联计价模块并使用 external `shared-state`,普通模块也使用它),比较导出与副作用、确认 external 单例(两侧的调用记录在同一实例)、删除原依赖后从另一目录运行搬迁后的产物、记录字节数与耗时,并用 esbuild `context().watch()` 验证修改内联依赖后自动重建。关闭 `preserveExternals` 后 Vite 用例即与原生结果不一致。单元测试另验 `include`/`exclude`/正则选择与 `preserveExternals` 不解析 external。
+- 2026-12-06 本地一次运行(Node.js 22,单次构建,冷进程,仅作量级参考):产物 Vite 632 B → 33,580 B、Rollup 541 B → 26,889 B、webpack 1,155 B → 30,570 B、Rspack 1,623 B → 30,044 B、esbuild 784 B → 29,487 B(增量主要是按需组装的解释器);构建耗时在 25–840 ms 之间,受宿主冷启动影响大,以 CI 产物中的报告为准。
 
 ### Phase 2 — 逐模块模式(模型 B)与 Vite HMR(计划)
 
@@ -89,7 +92,7 @@ authority-id: method.build-tool-plugins
 
 ## 相关文档
 
-- [项目 README](../README.md) — `compile` / `transform` / `compileSource` API、`watchFiles`、Vite 插件与 CLI
+- [项目 README](../README.md) — `compile` / `transform` / `compileSource` / `compileModule` API、`watchFiles`、构建工具插件与 CLI
 - [运行时按需组装](runtime-assembly.md) — `auto`/`full` 模式与运行时裁剪,决定运行时共享策略
 - [静态 ES 模块链接](static-module-linking.md) — 现有 `external` 与 host import/export 桥接,模型 B 的基础
 - [集成与外部反馈](integrations.md) — 可复现案例与证据收录规则

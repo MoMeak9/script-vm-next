@@ -89,6 +89,16 @@ jobs:
           retention-days: 7
       - name: Verify packed npm package in independent consumers
         run: pnpm test:package
+      - name: Build and execute the plugin fixture with every host bundler
+        run: pnpm test:plugins
+      - name: Save plugin host report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: plugin-hosts
+          path: artifacts/plugin-hosts.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: Build and test playground

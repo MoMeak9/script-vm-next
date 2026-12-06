@@ -194,6 +194,22 @@ try {
   await run(process.execPath, ['compile-module.mjs'])
   await run(process.execPath, ['vite-plugin.mjs'])
   await run(process.execPath, ['vite-plugin.cjs'])
+  await writeFile(path.join(consumer, 'host-plugins.mjs'), `
+    import assert from 'node:assert/strict';
+    import { createRequire } from 'node:module';
+    const require = createRequire(import.meta.url);
+    for (const host of ['vite', 'rollup', 'webpack', 'esbuild', 'rspack']) {
+      const esm = await import('@momeak/script-vm-next/' + host);
+      const cjs = require('@momeak/script-vm-next/' + host);
+      for (const api of [esm, cjs]) {
+        assert.equal(typeof api.scriptVmNext, 'function', host);
+        assert.equal(api.default, api.scriptVmNext, host);
+        const plugin = api.scriptVmNext({ include: ['src/**/*.js'] });
+        assert.ok(plugin && typeof plugin === 'object', host);
+      }
+    }
+  `)
+  await run(process.execPath, ['host-plugins.mjs'])
 
   console.log('[package] Linking an ESM-only dependency from the installed production compiler.')
   const dependency = path.join(consumer, 'node_modules', 'scriptvm-fixture-state')

@@ -37,12 +37,17 @@ await writeFile(resolve(root, 'dist/index.d.mts'), [
 await writeFile(resolve(root, 'dist/core.d.mts'), "export * from './cjs/core.js'\n")
 await writeFile(resolve(root, 'dist/cli.js'), "#!/usr/bin/env node\nrequire('./cjs/cli.js')\n", { mode: 0o755 })
 
-// Build-tool plugins load as native ESM because unplugin is ESM-only. The plugin
-// links the compiler through the package's own ESM entry, never a second copy.
+// Build-tool plugins load as native ESM because unplugin is ESM-only. Each
+// adapter links the compiler through the package's own ESM entry, never a
+// second copy; esbuild splits the shared plugin core into one chunk.
+const pluginHosts = ['vite', 'rollup', 'webpack', 'esbuild', 'rspack']
 const plugin = await build({
   absWorkingDir: root,
-  entryPoints: ['src/plugin/vite.ts'],
-  outfile: 'dist/vite.mjs',
+  entryPoints: Object.fromEntries(pluginHosts.map(host => [host, `src/plugin/${host}.ts`])),
+  outdir: 'dist',
+  outExtension: { '.js': '.mjs' },
+  chunkNames: 'plugin-[hash]',
+  splitting: true,
   platform: 'node',
   format: 'esm',
   target: 'node20',
@@ -52,18 +57,23 @@ const plugin = await build({
   plugins: [{
     name: 'script-vm-public-entry',
     setup(context) {
+      // Entries and the shared chunk are all emitted directly in dist/.
       context.onResolve({ filter: /^\.\.\/index$/ }, () => ({ path: './index.mjs', external: true }))
     },
   }],
 })
-for (const output of Object.values(plugin.metafile.outputs)) {
-  const unexpected = output.imports.filter(item => !['unplugin', './index.mjs'].includes(item.path) && !item.path.startsWith('node:'))
-  if (unexpected.length) throw new Error(`Vite plugin bundles an unexpected import: ${unexpected.map(item => item.path).join(', ')}`)
+for (const [file, output] of Object.entries(plugin.metafile.outputs)) {
+  const allowed = new Set(['unplugin', 'picomatch', './index.mjs'])
+  const unexpected = output.imports.filter(item => !allowed.has(item.path) && !item.path.startsWith('node:')
+    && !/^dist\/plugin-[A-Z0-9]+\.mjs$/.test(item.path))
+  if (unexpected.length) throw new Error(`${file} bundles an unexpected import: ${unexpected.map(item => item.path).join(', ')}`)
 }
-await writeFile(resolve(root, 'dist/vite.d.mts'), [
-  "export * from './cjs/plugin/vite.js'",
-  "export { default } from './cjs/plugin/vite.js'", '',
-].join('\n'))
+for (const host of pluginHosts) {
+  await writeFile(resolve(root, `dist/${host}.d.mts`), [
+    `export * from './cjs/plugin/${host}.js'`,
+    `export { default } from './cjs/plugin/${host}.js'`, '',
+  ].join('\n'))
+}
 
 // The browser entry bundles Babel. It has no filesystem dependency or Node shim.
 // Explicit environment constants make the artifact usable without `process`.
@@ -85,4 +95,4 @@ for (const output of Object.values(browser.metafile.outputs)) {
     throw new Error('Browser compiler contains an unresolved external import')
   }
 }
-console.log(`Built ${pkg.name}@${pkg.version}: Node CJS/ESM, browser core, Vite plugin, CLI and declarations`)
+console.log(`Built ${pkg.name}@${pkg.version}: Node CJS/ESM, browser core, build-tool plugins, CLI and declarations`)

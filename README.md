@@ -80,7 +80,7 @@ const code = transform('./input.js', { format: 'iife' })
 
 `compile(inputPath, outputPath?, options?)` and `transform(inputPath, options?)` retain their file-based signatures. `transform` returns the generated string; `compile` returns the same `{ code, artifact }` shape as the source API. Omitting `outputPath` writes a sibling `.vm.js`, `.vm.mjs`, or `.vm.cjs` file according to the resolved format; passing `null` suppresses writing.
 
-The file API supports `format: 'auto' | 'iife' | 'esm' | 'cjs'`, `runtime: 'auto' | 'full'` (default `auto`), `bundle` (default `true`), `external: string[]`, `debug`, and `sourcemap`. Automatic format detection considers filename extensions and module syntax. See the [compatibility matrix](docs/compatibility.md) for the current module-loading and output-format boundaries. The reserved `obfuscate` option is not implemented and is rejected.
+The file API supports `format: 'auto' | 'iife' | 'esm' | 'cjs'`, `runtime: 'auto' | 'full'` (default `auto`), `bundle` (default `true`), `external: string[]`, `preserveExternals` (keep `external` ESM specifiers verbatim instead of resolving them to absolute file URLs, for a host bundler), `debug`, and `sourcemap`. Automatic format detection considers filename extensions and module syntax. See the [compatibility matrix](docs/compatibility.md) for the current module-loading and output-format boundaries. The reserved `obfuscate` option is not implemented and is rejected.
 
 With `sourcemap: true`, the result carries a source map v3 in `map`. The map covers the start of every bytecode instruction in the serialized program: each maps to the original file, line and column of the statement or expression it was compiled from, across the entry and every inlined module. The interpreter and wrapper code are not mapped, so a debugger cannot step through original source. When an output file is written, the map is written beside it as `<output>.map` with sources relative to it, and the output ends with a `sourceMappingURL` comment. `compileSource` and `compileModule` accept the same `sourcemap` option and use `filename` as the source. VM exceptions do not yet report original positions in their stack traces.
 
@@ -118,7 +118,7 @@ const runtime = createSharedRuntime({
 
 With `sharedRuntime: 'import'`, the module imports `__scriptvmRun` from `runtimeImport` (kept verbatim) instead of embedding it; each module keeps its own bytecode, scope and export callbacks. `createSharedRuntime({ runtime: 'full' })` returns the complete interpreter as an ES module. `runtime: 'auto'` assembles the union of the given `artifact.runtimeRequirements` (also available as `mergeRuntimeRequirements()`); pass the requirements of every module that imports it. A module that needs a capability the shared runtime lacks throws an error naming it before any of its code runs. This API is the basis of the planned per-module build-tool mode; see the [build-tool plugin roadmap](docs/build-tool-plugins.md).
 
-## Vite plugin: protected entries
+## Build-tool plugins: protected entries
 
 ```js
 // vite.config.mjs
@@ -129,15 +129,18 @@ export default {
 }
 ```
 
-`scriptVmNext({ entries, runtime?, external?, debug?, sourcemap? })` takes over each listed disk entry, resolved against the Vite root, when Vite loads it. It calls `compile(entry, null, { format: 'esm', runtime, external, debug, sourcemap })` and hands the returned ESM code to Vite as that module. Nothing is written beside the sources. Each entry is virtualized together with the dependencies the file API inlines, and every path in `watchFiles` is registered with the host watcher: `vite build --watch` rebuilds the entry when an inlined dependency or a relevant `package.json` changes. Within one build process, an entry is recompiled only when the content of one of its `watchFiles` changes. Other modules in the build are not changed.
+The same plugin is available for each host: `@momeak/script-vm-next/vite`, `/rollup`, `/webpack`, `/esbuild` and `/rspack` each export `scriptVmNext` (also the default export). Pass it in the host's `plugins` array (for webpack and Rspack, `plugins: [scriptVmNext(options)]` in the configuration as well).
 
-This first release provides `mode: 'entry'` only, with these boundaries:
+`scriptVmNext({ entries?, include?, exclude?, runtime?, external?, debug?, sourcemap? })` takes over each selected disk entry when the host loads it. It calls `compile(entry, null, { format: 'esm', runtime, external, debug, sourcemap })` and hands the returned ESM code to the host as that module. Nothing is written beside the sources. `entries` lists entry files relative to the host root; `include` adds every loaded `.js`/`.mjs`/`.cjs`/`.ts`-named module matching a glob (relative to the root) or regular expression (tested on the absolute path), and `exclude` removes matches, including listed entries. Each entry is virtualized together with the dependencies the file API inlines, and every path in `watchFiles` is registered with the host watcher (esbuild receives them as `watchFiles`), so watch builds rebuild the entry when an inlined dependency or a relevant `package.json` changes. Compiled entries are cached per process by compiler version, options and input content. Other modules in the build are not changed.
 
-- Imports inside a protected entry use the file API's Node resolution, not the host's. Vite `resolve.alias`, virtual modules, and plugins or loaders that transform sources (TypeScript, JSX, CSS imports) do not apply to the entry or its inlined dependencies.
-- CommonJS files, `node:` builtins and `external` specifiers remain native imports that the host resolves and bundles.
-- The plugin passes the compiler's source map to Vite (option `sourcemap`, default `true`), so `build.sourcemap` output maps bytecode instructions back to the entry and its inlined dependencies.
-- Vite production builds and `vite build --watch` are verified against unprotected builds of the same fixture. Rollup, webpack, esbuild, Rspack and Babel adapters, per-module virtualization and dev-server HMR are planned in the [build-tool plugin roadmap](docs/build-tool-plugins.md) (Simplified Chinese).
-- The plugin depends on [unplugin](https://github.com/unjs/unplugin) and needs Node.js ^20.19 or >=22.12, like Vite 7 and later.
+`external` specifiers stay native imports written exactly as in the source, so the host resolves them: mark the same names external in the host to keep one shared instance with the rest of the application, or let the host bundle them. The plugin passes the compiler's source map to the host (`sourcemap`, default `true`).
+
+This release provides `mode: 'entry'` only, with these boundaries:
+
+- Imports inside a protected entry use the file API's Node resolution, not the host's. Host aliases, virtual modules, and plugins or loaders that transform sources (TypeScript, JSX, CSS imports) do not apply to the entry or its inlined dependencies.
+- CommonJS files and `node:` builtins remain native imports that the host resolves and bundles. A host external that appears after an inlined import in the same module is rejected because it would change evaluation order; import it first.
+- `pnpm test:plugins` installs the packed tarball with Vite 8.3.2, Rollup 4.68.8, webpack 5.113.0, Rspack 2.3.3 and esbuild 0.28.2 in an independent consumer. For each host it builds one fixture with and without the plugin and compares exports and side effects. It checks that an external dependency stays a single instance shared with ordinary modules and that the output still runs after relocation, and it records output bytes and build times in `artifacts/plugin-hosts.json`. It also checks an esbuild watch rebuild. `vite build --watch` is covered by the unit suite. Per-module virtualization, dev-server HMR and the Babel plugin are planned in the [build-tool plugin roadmap](docs/build-tool-plugins.md) (Simplified Chinese).
+- The plugins depend on [unplugin](https://github.com/unjs/unplugin) and need Node.js ^20.19 or >=22.12.
 
 ## CLI
 
@@ -168,6 +171,7 @@ pnpm lint
 pnpm typecheck
 pnpm test:unit
 pnpm test:package
+pnpm test:plugins
 pnpm exec playwright install chromium
 pnpm test:e2e
 ```

@@ -59,11 +59,12 @@ pnpm typecheck
 pnpm test:unit:runtimes
 pnpm test:test262
 pnpm test:package
+pnpm test:plugins
 pnpm exec playwright install --with-deps chromium
 pnpm test:e2e
 ```
 
-The independent consumer check packs with lifecycle scripts disabled, checks the archive file list, installs it into a temporary production consumer, verifies named ESM and CommonJS imports, checks strict TypeScript declarations, compiles through both public entry points, and executes the installed CLI. The verified archive is saved as `artifacts/momeak-script-vm-next-<version>.tgz`.
+The independent consumer check packs with lifecycle scripts disabled, checks the archive file list, installs it into a temporary production consumer, verifies named ESM and CommonJS imports, checks strict TypeScript declarations, compiles through both public entry points, and executes the installed CLI. The verified archive is saved as `artifacts/momeak-script-vm-next-<version>.tgz`. `pnpm test:plugins` installs a freshly packed archive with the pinned Vite, Rollup, webpack, Rspack and esbuild versions, builds and executes the plugin fixture with each host, and saves sizes and build times to `artifacts/plugin-hosts.json`.
 
 `pnpm test:e2e` builds the production playground and tests its project-subpath deployment, compilation, execution, diagnostics, limits, stopping and recovery, and selected isolation boundaries in Chromium. Keep the compatibility document and example expectations aligned with these checks. A passing suite only establishes the cases it exercises.
 

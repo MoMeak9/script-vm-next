@@ -36,6 +36,8 @@ export interface BundleOptions {
   sourceType?: 'module' | 'script'
   /** Return a map from the bundled code back to each module file. */
   sourceMap?: boolean
+  /** Keep `external` specifiers verbatim instead of resolving them to file URLs. */
+  preserveExternals?: boolean
 }
 
 interface ModuleInfo {
@@ -90,7 +92,8 @@ function collectModules(
   entryPath: string,
   externals: Set<string>,
   entryDir: string,
-  inputs: Set<string>
+  inputs: Set<string>,
+  preserveExternals = false
 ): Map<string, ModuleInfo> {
   const modules = new Map<string, ModuleInfo>()
   function visit(absPath: string) {
@@ -110,7 +113,7 @@ function collectModules(
         specifiers.push(node.source!.value)
       }
     }
-    const imports = resolveStaticImports(specifiers, realPath, externals)
+    const imports = resolveStaticImports(specifiers, realPath, externals, preserveExternals)
     for (const resolved of imports.values()) {
       // A native file: import was classified (CommonJS or ESM) from its source
       // and package scope; a change there can move it into the inlined graph.
@@ -933,7 +936,7 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const inputSet = new Set<string>()
   const modules = isCJS
     ? collectCJSModules(absEntry, externals, inputSet)
-    : collectModules(absEntry, externals, entryDir, inputSet)
+    : collectModules(absEntry, externals, entryDir, inputSet, options.preserveExternals)
   const inputs = [...inputSet]
 
   const entryId = path.relative(entryDir, absEntry)

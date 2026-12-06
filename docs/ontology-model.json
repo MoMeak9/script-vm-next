@@ -135,8 +135,8 @@
     },
     {
       "id": "rule.build-tool-plugins-design-status",
-      "statement": "Only the Vite entry mode (`@momeak/script-vm-next/vite`, `mode: 'entry'`), the file API's `watchFiles` and the module source API `compileModule()` are delivered, documented in the README; every other host adapter, per-module mode and Phase 0 API on the build-tool plugin page is planned, and no support for it may be claimed until its minimal example and automated acceptance pass.",
-      "traces": ["docs/build-tool-plugins.md", "README.md", "src/__tests__/vite-plugin.test.ts", "src/__tests__/compile-module.test.ts"]
+      "statement": "Delivered and documented in the README: the entry-mode plugins for Vite, Rollup, webpack, esbuild and Rspack, the file API's `watchFiles` and `preserveExternals`, `compileModule()`, source maps and the shared runtime. Per-module mode, dev-server HMR and the Babel plugin on the build-tool plugin page are planned, and no support for it may be claimed until its minimal example and automated acceptance pass.",
+      "traces": ["docs/build-tool-plugins.md", "README.md", "src/__tests__/vite-plugin.test.ts", "src/__tests__/compile-module.test.ts", "scripts/test-plugins.mjs"]
     }
   ],
   "pages": [

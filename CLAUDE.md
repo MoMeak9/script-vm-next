@@ -18,7 +18,7 @@ npx vitest run -t "test name"                 # Run a single test by name
 pnpm dev -- <input>     # Run CLI in dev mode via ts-node
 ```
 
-Note: `pnpm test` chains `pnpm build && pnpm test:unit:runtimes`; `scripts/test-runtime-modes.mjs` reruns Vitest with `SCRIPT_VM_TEST_RUNTIME=auto` and `=full`. Other suites: `pnpm typecheck`, `pnpm lint`, `pnpm test:package`, `pnpm test:e2e`, `pnpm test:test262`.
+Note: `pnpm test` chains `pnpm build && pnpm test:unit:runtimes`; `scripts/test-runtime-modes.mjs` reruns Vitest with `SCRIPT_VM_TEST_RUNTIME=auto` and `=full`. Other suites: `pnpm typecheck`, `pnpm lint`, `pnpm test:package`, `pnpm test:plugins` (packed tarball with Vite/Rollup/webpack/Rspack/esbuild), `pnpm test:e2e`, `pnpm test:test262`.
 
 ## Documentation
 

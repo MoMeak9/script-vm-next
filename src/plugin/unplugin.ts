@@ -1,23 +1,34 @@
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import picomatch from 'picomatch'
 import { createUnplugin, type UnpluginOptions } from 'unplugin'
-// Only the public entry: the ESM plugin build links it to the package's own
+// Only the public entry: the ESM plugin builds link it to the package's own
 // `index.mjs`, so one compiler instance serves the API and the plugin.
-import { compile, CompileError, type CompiledOutput, type RuntimeMode } from '../index'
+import { compile, CompileError, VERSION, type CompiledOutput, type RuntimeMode } from '../index'
+
+/** A glob relative to the host root, an absolute path glob, or a RegExp tested on the absolute path. */
+export type FilterPattern = string | RegExp | ReadonlyArray<string | RegExp>
 
 export interface ScriptVmPluginOptions {
   /**
    * Integration model. `entry` (the only mode in this release) virtualizes each
-   * configured entry together with its inlined dependency graph, exactly as the
+   * selected entry together with its inlined dependency graph, exactly as the
    * file API `compile(entry, null, { format: 'esm' })` does.
    */
   mode?: 'entry'
   /** Disk JavaScript entry files to protect, relative to the host root. */
-  entries: string | string[]
+  entries?: string | string[]
+  /** Also protect every loaded module matching these patterns. */
+  include?: FilterPattern
+  /** Never protect modules matching these patterns, even when listed in `entries`. */
+  exclude?: FilterPattern
   /** Runtime assembly mode passed to the compiler. Defaults to `auto`. */
   runtime?: RuntimeMode
-  /** Specifiers that stay native imports instead of being inlined. */
+  /**
+   * Specifiers that stay native imports instead of being inlined. They are kept
+   * verbatim, so the host resolves them and can keep them external or shared.
+   */
   external?: string[]
   /** Keep debug instruction listings in the artifact. */
   debug?: boolean
@@ -35,6 +46,11 @@ interface CacheEntry {
 }
 
 const PLUGIN_NAME = 'script-vm-next'
+const SCRIPT_EXTENSIONS = /\.[cm]?[jt]s$/
+
+// Shared by plugin instances in one process. The key carries the compiler
+// version and options; input content hashes validate an entry before reuse.
+const sharedCache = new Map<string, CacheEntry>()
 
 function digest(file: string): string {
   try {
@@ -59,14 +75,26 @@ function moduleFile(id: string): string | null {
   return path.isAbsolute(file) ? realpath(file) : null
 }
 
-interface NormalizedOptions extends Omit<ScriptVmPluginOptions, 'entries'> {
+function patterns(value: FilterPattern | undefined, name: string): Array<string | RegExp> {
+  const list = value === undefined ? [] : typeof value === 'string' || value instanceof RegExp ? [value] : [...value]
+  if (list.some(item => !(item instanceof RegExp) && (typeof item !== 'string' || !item))) {
+    throw new CompileError(`script-vm-next plugin \`${name}\` must contain globs or regular expressions.`, {
+      code: 'INVALID_OPTION', stage: 'input',
+    })
+  }
+  return list
+}
+
+interface NormalizedOptions extends Omit<ScriptVmPluginOptions, 'entries' | 'include' | 'exclude'> {
   mode: 'entry'
   entries: string[]
+  include: Array<string | RegExp>
+  exclude: Array<string | RegExp>
 }
 
 function normalizeOptions(options: ScriptVmPluginOptions): NormalizedOptions {
   if (!options || typeof options !== 'object') {
-    throw new CompileError('script-vm-next plugin options must be an object with `entries`.', {
+    throw new CompileError('script-vm-next plugin options must be an object with `entries` or `include`.', {
       code: 'INVALID_OPTION', stage: 'input',
     })
   }
@@ -76,13 +104,28 @@ function normalizeOptions(options: ScriptVmPluginOptions): NormalizedOptions {
       code: 'UNSUPPORTED_FEATURE', stage: 'input',
     })
   }
-  const entries = typeof options.entries === 'string' ? [options.entries] : options.entries
-  if (!Array.isArray(entries) || !entries.length || entries.some(entry => typeof entry !== 'string' || !entry)) {
-    throw new CompileError('script-vm-next plugin `entries` must name at least one entry file.', {
+  const entries = options.entries === undefined ? [] : typeof options.entries === 'string' ? [options.entries] : options.entries
+  if (!Array.isArray(entries) || entries.some(entry => typeof entry !== 'string' || !entry)) {
+    throw new CompileError('script-vm-next plugin `entries` must be entry file paths.', { code: 'INVALID_OPTION', stage: 'input' })
+  }
+  const include = patterns(options.include, 'include')
+  if (!entries.length && !include.length) {
+    throw new CompileError('script-vm-next plugin needs at least one entry: set `entries` or `include`.', {
       code: 'INVALID_OPTION', stage: 'input',
     })
   }
-  return { ...options, mode, entries }
+  return { ...options, mode, entries, include, exclude: patterns(options.exclude, 'exclude') }
+}
+
+/** Match an absolute file against globs (relative to `root`) and RegExps. */
+function matcher(list: Array<string | RegExp>, root: string): (file: string) => boolean {
+  const tests = list.map((item) => {
+    if (item instanceof RegExp) return (file: string) => { item.lastIndex = 0; return item.test(file) }
+    const glob = path.isAbsolute(item) ? item : path.join(root, item)
+    const match = picomatch(glob.split(path.sep).join('/'), { dot: true })
+    return (file: string) => match(file.split(path.sep).join('/'))
+  })
+  return file => tests.some(test => test(file))
 }
 
 export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions) => {
@@ -91,16 +134,17 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
     format: 'esm' as const,
     runtime: options.runtime,
     external: options.external,
+    preserveExternals: true,
     debug: options.debug,
     sourcemap: options.sourcemap !== false,
   }
+  const cacheKey = JSON.stringify([VERSION, compileOptions])
   let root = process.cwd()
-  let entrySet: Set<string> | null = null
-  const cache = new Map<string, CacheEntry>()
+  let selection: { entries: Set<string>; include: (file: string) => boolean; exclude: (file: string) => boolean } | null = null
 
-  const entryFiles = (): Set<string> => {
-    if (entrySet) return entrySet
-    entrySet = new Set(options.entries.map((entry) => {
+  const select = () => {
+    if (selection) return selection
+    const entries = new Set(options.entries.map((entry) => {
       const absolute = path.resolve(root, entry)
       const file = realpath(absolute)
       if (!file || !fs.statSync(file).isFile()) {
@@ -110,18 +154,28 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
       }
       return file
     }))
-    return entrySet
+    selection = { entries, include: matcher(options.include, root), exclude: matcher(options.exclude, root) }
+    return selection
+  }
+
+  /** Whether a host module id is a protected entry. */
+  const protects = (id: string): string | null => {
+    const file = moduleFile(id)
+    if (!file) return null
+    const { entries, include, exclude } = select()
+    const original = id.replace(/[?#].*$/, '')
+    if (exclude(file) || exclude(original)) return null
+    if (entries.has(file)) return file
+    return SCRIPT_EXTENSIONS.test(file) && (include(file) || include(original)) ? file : null
   }
 
   const compileEntry = (entry: string): CompiledOutput => {
-    const cached = cache.get(entry)
-    // Options are fixed per plugin instance, so input content is the cache key.
-    if (cached && [...cached.inputs].every(([file, hash]) => digest(file) === hash)) {
-      return cached.output
-    }
+    const key = `${cacheKey}\0${entry}`
+    const cached = sharedCache.get(key)
+    if (cached && [...cached.inputs].every(([file, hash]) => digest(file) === hash)) return cached.output
     const output = compile(entry, null, compileOptions)
     const inputs = new Map((output.watchFiles ?? [entry]).map(file => [file, digest(file)]))
-    cache.set(entry, { inputs, output })
+    sharedCache.set(key, { inputs, output })
     return output
   }
 
@@ -129,11 +183,15 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
     name: PLUGIN_NAME,
     enforce: 'pre',
     buildStart() {
-      entryFiles()
+      select()
+    },
+    // webpack and Rspack route only matching modules through the loader.
+    loadInclude(id) {
+      return protects(id) !== null
     },
     load(id) {
-      const file = moduleFile(id)
-      if (!file || !entryFiles().has(file)) return null
+      const file = protects(id)
+      if (!file) return null
       const output = compileEntry(file)
       for (const input of output.watchFiles ?? []) {
         if (input !== file) this.addWatchFile(input)
@@ -143,14 +201,14 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
     },
     watchChange(id) {
       const changed = realpath(id) ?? path.resolve(id)
-      for (const [entry, cached] of cache) {
-        if (cached.inputs.has(changed) || cached.inputs.has(id)) cache.delete(entry)
+      for (const [key, cached] of sharedCache) {
+        if (cached.inputs.has(changed) || cached.inputs.has(id)) sharedCache.delete(key)
       }
     },
     vite: {
       configResolved(config) {
         root = config.root
-        entrySet = null
+        selection = null
       },
     },
   }
