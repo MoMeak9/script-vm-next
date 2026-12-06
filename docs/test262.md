@@ -8,7 +8,7 @@ authority-id: testing.test262
 
 This repository runs a **selected script-only baseline**, not the full Test262 suite. Passing this baseline does not establish complete ES2015 compatibility. The native-versus-VM regression tests, package consumers, and browser tests remain separate checks.
 
-The baseline contains **231 upstream files and 451 execution variants**. CI runs every selected variant with both **`auto` and `full` runtime assembly**, for **902 VM executions per Node version**, on Node.js **20, 22, and 24**. There are **no allowed failures or skips**. A failed assertion, incorrect negative-test phase, timeout, integrity mismatch, or unsupported execution requirement fails the command.
+The baseline contains **10,854 upstream files and 20,463 execution variants**: the ES2015 script subset of `test/language`. CI runs every selected variant with both **`auto` and `full` runtime assembly**, for **40,926 VM executions per Node version**, on Node.js **20, 22, and 24**. There are **no allowed failures or skips**. A failed assertion, incorrect negative-test phase, timeout, integrity mismatch, or unsupported execution requirement fails the command.
 
 ```sh
 pnpm build
@@ -38,22 +38,47 @@ The runner verifies every vendored file before starting and refuses unpinned har
 
 ## Selected scope
 
-Selection is explicit in the manifest; the runner does not discover or silently filter tests based on what passes. The scope covers the following ES2015 syntax and behavior, including applicable parse/runtime negative cases and both strict and non-strict execution unless upstream flags specify otherwise.
+Selection is explicit in the manifest; the runner does not discover or silently filter tests based on what passes. The manifest holds the ES2015 script subset of `test/language`, chosen with the same rules as the [coverage audit](#es2015-coverage-audit): every `features` label is ES2015 or earlier, and module, async, `CanBlock*`, `non-deterministic` and `$262` cases are excluded, as are the out-of-scope `tail-call-optimization`, `cross-realm` and `caller` features. Both strict and non-strict variants run unless upstream flags specify otherwise.
 
-| Upstream directory | Files | Selected behavior |
+| Upstream directory | Files |
+| --- | ---: |
+| `language/arguments-object` | 159 |
+| `language/asi` | 102 |
+| `language/block-scope` | 108 |
+| `language/comments` | 20 |
+| `language/computed-property-names` | 48 |
+| `language/destructuring` | 17 |
+| `language/directive-prologue` | 56 |
+| `language/eval-code` | 46 |
+| `language/expressions` | 5,152 |
+| `language/function-code` | 208 |
+| `language/future-reserved-words` | 55 |
+| `language/global-code` | 23 |
+| `language/identifier-resolution` | 12 |
+| `language/identifiers` | 207 |
+| `language/keywords` | 25 |
+| `language/line-terminators` | 32 |
+| `language/literals` | 244 |
+| `language/punctuators` | 11 |
+| `language/reserved-words` | 26 |
+| `language/rest-parameters` | 11 |
+| `language/source-text` | 1 |
+| `language/statementList` | 40 |
+| `language/statements` | 4,094 |
+| `language/types` | 106 |
+| `language/white-space` | 51 |
+
+Selection follows upstream `features` labels, so cases that use later syntax without a label are included when they pass. About 110 `async`/`await` syntax tests are in this group. Cases that call the `Function` constructor are included too: it evaluates in the host's global scope and is not rejected (see the [compatibility matrix](compatibility.md)).
+
+Three further groups of in-scope files are left out on purpose, and none of them is counted as passing:
+
+| Group | Files | Reason |
 | --- | ---: | --- |
-| `language/literals/numeric` | 10 | Binary/octal literals and invalid forms |
-| `language/expressions/template-literal` | 54 | Substitution, coercion, evaluation order, escapes, syntax errors |
-| `language/expressions/tagged-template` | 21 | Template identity, argument evaluation, call context, object descriptors |
-| `language/expressions/arrow-function` | 45 | Lexical bindings, defaults, parameter/body scopes, syntax restrictions |
-| `language/expressions/new.target` | 13 | Ordinary/reflective construction, calls, super, tagged invocation |
-| `language/rest-parameters` | 11 | Arrays, patterns, arity, arguments separation, invalid placement |
-| `language/expressions/array` | 22 | Single/multiple spreads, iteration and abrupt completions |
-| `language/expressions/call` | 22 | Single/multiple argument spreads, iteration and abrupt completions |
-| `language/statements/let` | 18 | Lexical initialization, TDZ access and NamedEvaluation |
-| `language/statements/const` | 15 | Lexical initialization, TDZ access and NamedEvaluation |
+| Native-oracle disagreements | 197 | The runner checks each case natively first. These cases fail natively on at least one supported Node version (20, 22 or 24), mostly `with` compound assignments, early errors inside direct `eval`, and Node 20's global-declaration and derived-constructor behavior, so they cannot gate the VM. |
+| Direct `eval` | 534 | Direct `eval` is out of scope and rejected at compile time; see the [compatibility matrix](compatibility.md). |
+| Indirect `eval` of top-level lexical bindings | 2 | `eval-code/indirect/lex-env-heritage.js` and `var-env-global-lex-non-strict.js` expect script-level `let`/`const` to be visible to host-evaluated code; the VM keeps them private by design. |
 
-Post-ES2015 features, direct `eval`, `with`, host `$262` hooks, async tests, modules, agents, proper tail calls, and the rest of the upstream suite are outside this baseline. Browser Test262 execution is also outside this runner's scope. Existing browser regression tests still run in CI.
+Modules, async tests, agents, `$262` hooks and the rest of the upstream suite remain outside this baseline. Browser Test262 execution is also outside this runner's scope. Existing browser regression tests still run in CI.
 
 ### Initial audit and resolved exclusions
 
@@ -66,7 +91,7 @@ A broader audit against compiler base `c634222` evaluated **231 files / 451 vari
 3. Load the unmodified official `sta.js`, `assert.js`, and requested harness includes into a fresh Node VM realm. Harness failures always fail the case and cannot satisfy runtime-negative expectations.
 4. Run the native source as an oracle/harness sanity check, then compile the **test program** through the built `compileSource` public API with the explicit selected `runtime` option and execute the emitted VM program in another fresh realm. Harness helpers stay native, as they do in an ordinary Test262 host; the actual tested syntax runs through the compiler.
 5. Parse/early negatives require a parse-stage `SYNTAX_ERROR` with the expected underlying constructor name. A later unsupported-feature/compiler error cannot pass as a parse negative. Runtime negatives require the exact expected exception constructor from the test realm; matching an error's text or `name` is insufficient. Invalid emitted JavaScript cannot satisfy a runtime-negative expectation.
-6. Enforce a one-second execution limit per script and a ten-second wall-clock deadline per variant, including compilation. Two reusable workers provide isolation from compiler stalls. Timed-out/crashed workers are terminated and replaced so the remaining results are still reported. Each variant gets fresh execution realms; no test globals are shared.
+6. Enforce a one-second execution limit per script and a thirty-second wall-clock deadline per variant, including compilation; the deadline only absorbs scheduling and garbage-collection pauses on busy runners. One reusable worker per spare CPU (at least two) provides isolation from compiler stalls, and each worker is replaced after 500 variants to bound memory growth. A full local run of both runtimes takes about three minutes on ten cores. On GitHub's four-core runners (three workers) the step measured about 10 minutes on Node.js 22 and 6 minutes on Node.js 24; jobs allow 30 minutes. That fits without sharding, so the corpus is not sharded. Each Node version already runs as its own job, and `--runtime=auto|full` remains available for a split if the corpus grows. Timed-out/crashed workers are terminated and replaced so the remaining results are still reported. Each variant gets fresh execution realms; no test globals are shared.
 
 Node VM contexts and workers are test isolation/resource controls, not a security sandbox for arbitrary untrusted tests. Only the reviewed, pinned upstream corpus is executed.
 

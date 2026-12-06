@@ -220,3 +220,31 @@ test('audit arguments fail closed and collect jobs from a checkout', () => {
     assert.equal(dependencies.get('test/language/a.js'), 'core')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('an unhandled rejection left by one variant does not fail the next', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-rejection-'))
+  const vendor = new URL('../vendor/test262/', import.meta.url)
+  try {
+    mkdirSync(join(root, 'harness'))
+    for (const name of ['sta.js', 'assert.js']) writeFileSync(join(root, 'harness', name), readFileSync(new URL(`harness/${name}`, vendor)))
+    writeFileSync(join(root, 'leak.js'), '/*---\nflags: [noStrict]\n---*/\nasync function f() { await new Promise(); }\nf();\n')
+    writeFileSync(join(root, 'next.js'), '/*---\nflags: [noStrict]\n---*/\nvar x = 1;\n')
+    const job = path => ({ root, path, metadata: metadata('flags: [noStrict]'), mode: 'sloppy', runtime: 'auto' })
+    const results = await runJobs([job('leak.js'), job('next.js'), job('next.js')], { workers: 1 })
+    assert.deepEqual(results.map(result => result.status), ['pass', 'pass', 'pass'])
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('workers are recycled after a bounded number of variants without losing results', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-recycle-'))
+  try {
+    const workerFile = join(root, 'thread-worker.mjs')
+    writeFileSync(workerFile, "import { parentPort, threadId } from 'node:worker_threads'\nparentPort.on('message', () => parentPort.postMessage({ status: 'pass', detail: String(threadId) }))\n")
+    const jobs = Array.from({ length: 3 }, () => ({ path: 'case.js' }))
+    const recycled = await runJobs(jobs, { workers: 1, recycleAfter: 1, workerFile: pathToFileURL(workerFile) })
+    assert.deepEqual(recycled.map(result => result.status), ['pass', 'pass', 'pass'])
+    assert.equal(new Set(recycled.map(result => result.detail)).size, 3)
+    const reused = await runJobs(jobs, { workers: 1, workerFile: pathToFileURL(workerFile) })
+    assert.equal(new Set(reused.map(result => result.detail)).size, 1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
