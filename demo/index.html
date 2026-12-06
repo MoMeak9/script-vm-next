@@ -56,7 +56,7 @@
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "Web browser",
             "softwareVersion": "0.2.0-beta.1",
-            "description": "基于寄存器的 JavaScript 虚拟化编译器。浏览器演示页将单文件脚本编译为字节码和按需组装的自包含 IIFE，支持查看、下载与运行产物。当前覆盖经过测试的 JavaScript 子集，npm 包尚未发布。",
+            "description": "基于寄存器的 JavaScript 虚拟化编译器。浏览器演示页将单文件脚本编译为字节码和按需组装的自包含 IIFE，支持查看、下载与运行产物。ES2015 语言支持由门禁 Test262 基线验证，npm 包尚未发布。",
             "sameAs": "https://github.com/MoMeak9/script-vm-next",
             "image": "https://momeak9.github.io/script-vm-next/images/social-preview.png",
             "featureList": ["浏览器本地编译", "寄存器字节码", "编译期按需组装 VM", "自包含 IIFE 产物", "运行示例与查看日志"],
@@ -81,7 +81,7 @@
               {
                 "@type": "Question",
                 "name": "这个 Demo 支持哪些 JavaScript 和模块语法？",
-                "acceptedAnswer": { "@type": "Answer", "text": "演示页接受单文件脚本，提供闭包、类、迭代器与异步函数等示例。它不支持模块导入导出、require、动态 import() 或 DOM；项目当前覆盖经过测试的 JavaScript 子集，具体语法和语义边界见兼容性矩阵。" }
+                "acceptedAnswer": { "@type": "Answer", "text": "演示页接受单文件脚本，提供闭包、类、迭代器与异步函数等示例。它不支持模块导入导出、require、动态 import() 或 DOM；项目的 ES2015 语言支持由门禁 Test262 基线验证，直接 eval、尾调用优化与宿主内建库不在范围内，具体语法和语义边界见兼容性矩阵。" }
               },
               {
                 "@type": "Question",
@@ -183,8 +183,8 @@
             <article><h3>可检查的编译产物</h3><p>查看字节码长度、产物大小和执行方式，复制或下载代码，在自己的 JavaScript 宿主中验证运行行为。</p></article>
           </div>
           <div class="getting-started"><h3>如何使用这个 JavaScript Playground</h3><ol><li>选择示例，或在源码区输入单文件 JavaScript。</li><li>点击「编译」，查看生成代码、产物大小和按需运行时统计。</li><li>点击「运行产物」查看日志，或复制、下载代码用于本地验证。</li></ol></div>
-          <p class="support-note">项目当前覆盖经过测试的 JavaScript 子集，尚不宣称完整符合 ES2015/ES6。浏览器 Demo 与 Node.js 文件 API 的模块能力不同，接入前请阅读兼容性说明。</p>
-          <aside class="english-summary" lang="en" aria-label="English project summary"><h3>A JavaScript bytecode compiler in your browser</h3><p>script-vm-next compiles a tested JavaScript subset into register-based bytecode and a self-contained interpreter. This playground compiles standalone scripts locally, assembles the required VM at compile time, and lets you inspect, download, and run IIFE output. See the documentation for language and module limits.</p></aside>
+          <p class="support-note">ES2015（ES6）语言支持由门禁 Test262 基线验证：10,854 个 ES2015 语言测试文件在两种运行时模式下全部通过，模块审计 294 个用例通过 289 个（其余在 Node 原生执行时即失败）。直接 eval、尾调用优化与宿主内建库不在范围内。浏览器 Demo 与 Node.js 文件 API 的模块能力不同，接入前请阅读兼容性说明。</p>
+          <aside class="english-summary" lang="en" aria-label="English project summary"><h3>A JavaScript bytecode compiler in your browser</h3><p>script-vm-next compiles JavaScript into register-based bytecode and a self-contained interpreter; its ES2015 language support is verified by a gated Test262 baseline. This playground compiles standalone scripts locally, assembles the required VM at compile time, and lets you inspect, download, and run IIFE output. See the documentation for language and module limits.</p></aside>
           <nav class="doc-links" aria-label="项目文档"><a href="https://github.com/MoMeak9/script-vm-next/blob/main/README.zh-CN.md" target="_blank" rel="noopener noreferrer">中文接入文档 ↗</a><a href="https://github.com/MoMeak9/script-vm-next/blob/main/README.md" target="_blank" rel="noopener noreferrer" lang="en">English README ↗</a><a href="https://github.com/MoMeak9/script-vm-next/blob/main/docs/compatibility.md" target="_blank" rel="noopener noreferrer">语言兼容性矩阵 ↗</a><a href="https://github.com/MoMeak9/script-vm-next/blob/main/docs/runtime-assembly.md" target="_blank" rel="noopener noreferrer">按需运行时设计 ↗</a><a href="https://github.com/MoMeak9/script-vm-next/blob/main/docs/README.md" target="_blank" rel="noopener noreferrer">全部文档 ↗</a></nav>
         </section>
 
@@ -197,7 +197,7 @@
           <div class="section-intro"><span class="section-label">QUESTIONS & ANSWERS</span><h2 id="faq-heading">常见问题</h2></div>
           <details><summary>script-vm-next 会把源码上传到服务器吗？</summary><p>演示页在浏览器本地 Worker 中完成编译，不会把源码上传到编译服务器。只有你点击「运行产物」时才执行程序。</p></details>
           <details><summary>为什么只写 console.log，生成的代码里也有 VM？</summary><p>编译产物包含字节码和执行这些字节码所需的解释器。默认 auto 模式会分析所有已编译函数，保留所需的指令、执行方式和辅助函数，为简单程序生成所需的 VM 子集。</p></details>
-          <details><summary>这个 Demo 支持哪些 JavaScript 和模块语法？</summary><p>演示页接受单文件脚本，提供闭包、类、迭代器与异步函数等示例。它不支持模块导入导出、require、动态 import() 或 DOM；项目当前覆盖经过测试的 JavaScript 子集，具体语法和语义边界见<a href="https://github.com/MoMeak9/script-vm-next/blob/main/docs/compatibility.md" target="_blank" rel="noopener noreferrer">兼容性矩阵</a>。</p></details>
+          <details><summary>这个 Demo 支持哪些 JavaScript 和模块语法？</summary><p>演示页接受单文件脚本，提供闭包、类、迭代器与异步函数等示例。它不支持模块导入导出、require、动态 import() 或 DOM；项目的 ES2015 语言支持由门禁 Test262 基线验证，直接 eval、尾调用优化与宿主内建库不在范围内，具体语法和语义边界见<a href="https://github.com/MoMeak9/script-vm-next/blob/main/docs/compatibility.md" target="_blank" rel="noopener noreferrer">兼容性矩阵</a>。</p></details>
           <details><summary>下载的编译产物也处于沙箱中吗？</summary><p>下载产物使用运行宿主的全局对象与权限，本身不提供安全沙箱。Demo 的执行限制由页面单独提供：程序运行在隔离 Worker 中，禁用网络和 DOM，并有超时与日志上限。</p></details>
           <details><summary>现在可以通过 npm 安装 script-vm-next 吗？</summary><p>当前目标版本为 0.2.0-beta.1，npm 包尚未发布。你可以从 GitHub 获取源码，按照 README 本地构建并验证安装包；以仓库发布状态为准。</p></details>
         </section>

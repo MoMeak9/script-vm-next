@@ -4,7 +4,7 @@
 
 A register-based JavaScript virtualization compiler. It converts source into bytecode and a self-contained JavaScript interpreter, with Node.js APIs, a CLI, and a browser playground.
 
-This project implements a **tested subset of JavaScript**. The current release target is **`0.2.0-beta.1`**; complete ES2015/ES6 conformance and general production readiness are not claimed. Read the [compatibility matrix](docs/compatibility.md) before adopting it for application code.
+ES2015 (ES6) language support is verified against a gated Test262 baseline: every selected ES2015 script case in the language suite passes in both runtime modes, with explicitly scoped exclusions (direct `eval`, proper tail calls, host-provided built-ins). The current release target is **`0.2.0-beta.1`**; general production readiness is not claimed. Read the [compatibility matrix](docs/compatibility.md) before adopting it for application code.
 
 ## Try the playground
 
@@ -98,7 +98,7 @@ The `transform` subcommand is also accepted. Options include `--format auto|iife
 
 Pass ordinary JavaScript directly to the source API, file API, or CLI. Compatibility handling for supported features is built into the compiler and runtime and is enabled by default; callers do not need a Babel configuration, a separate transpilation step, or source-code rewrites. Remaining gaps are tracked as compiler/runtime work in the [compatibility matrix](docs/compatibility.md).
 
-Tests cover selected cases of closures, lexical bindings, functions and arrows, destructuring, iterators, classes, generators, async functions, and module wrappers. These are scoped claims, not a checklist of fully implemented language editions. ES6 means ES2015; features from later editions have separate coverage. Code that parses successfully can still hit an unverified semantic boundary. Generated programs use host built-ins such as `Promise`, `Map`, and `Symbol`; this package does not supply a polyfill layer.
+ES6 means ES2015. The [Test262 baseline](docs/test262.md) gates 10,854 ES2015 language test files, and the module audit passes 289 of 294 ES2015 module files (the remaining 5 fail in Node itself). `with` statements and script global declarations follow the specification. Direct `eval` is rejected at compile time, while indirect `eval` and the `Function` constructor run in the host's global scope. Proper tail calls are out of scope. Later editions (async functions, class fields, optional chaining and others) have separate, narrower coverage. Generated programs use host built-ins such as `Promise`, `Map`, and `Symbol`; this package does not supply a polyfill layer.
 
 ## Development and validation
 
@@ -142,7 +142,7 @@ Apache-2.0 licensing is in place. The next milestones are a verified Beta public
 
 Source → optional Node module bundling → Babel parsing and normalization → register-based IR → bytecode and runtime requirements → compile-time runtime assembly → output wrapping.
 
-Start with the [documentation index](docs/README.md), which labels each document's language. The [architecture guide](docs/01-architecture-overview.md) and [tutorials](docs/00-tutorial-guide.md) are currently in Simplified Chinese; the [compatibility matrix](docs/compatibility.md) is in English. A [pinned Test262 baseline](docs/test262.md) runs the ES2015 script subset of the language suite, 10,854 test files (20,463 execution variants), on Node.js 20, 22, and 24. Further compatibility work should expand that documented scope, add native-versus-VM regressions, resolve known semantic gaps, and validate real application inputs. A stable release requires evidence for its declared language scope; packaging and a playground alone do not establish language conformance.
+Start with the [documentation index](docs/README.md), which labels each document's language. The [architecture guide](docs/01-architecture-overview.md) and [tutorials](docs/00-tutorial-guide.md) are currently in Simplified Chinese; the [compatibility matrix](docs/compatibility.md) is in English. A [pinned Test262 baseline](docs/test262.md) runs the ES2015 script subset of the language suite, 10,854 test files (20,463 execution variants), on Node.js 20, 22, and 24. Further compatibility work should cover later editions, add native-versus-VM regressions, and validate real application inputs. A stable release requires evidence for its declared language scope; packaging and a playground alone do not establish language conformance.
 
 ## License
 

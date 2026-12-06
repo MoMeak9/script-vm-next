@@ -33,6 +33,6 @@
     <text x="782" y="412" font-size="14" fill="#a6b5d1">Self-contained JavaScript IIFE</text>
     <path d="M60 518H1140" stroke="#dce2ed"/>
     <text x="60" y="565" font-family="monospace" font-size="19" fill="#52658b">momeak9.github.io/script-vm-next/</text>
-    <text x="807" y="565" font-size="16" fill="#687b91">Explore the supported JavaScript subset.</text>
+    <text x="807" y="565" font-size="16" fill="#687b91">ES2015 support verified by Test262.</text>
   </g>
 </svg>
