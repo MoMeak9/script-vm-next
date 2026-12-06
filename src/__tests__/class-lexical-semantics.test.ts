@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { compileSource } from '../core'
 import { compileProgram } from '../compiler/core-pipeline'
 import { parseSource } from '../compiler/frontend'
 import { expectEquivalent } from './differential'
+import { runNodeProgram } from './helpers'
 
 describe('class lexical evaluation and constructor inheritance', () => {
   it.each(['', 'constructor(value) { super(value); }', 'constructor(value) { (() => super(value))(); }'])(
@@ -327,10 +327,7 @@ describe('class lexical evaluation and constructor inheritance', () => {
       globalThis.__result = [new C()['method:new'](), new D().target, failure, typeof missingOutputKey];
     `
     const code = compileProgram(parseSource(source, 'script'), { format }).code
-    const output = execFileSync(process.execPath, [
-      '--input-type=' + (format === 'esm' ? 'module' : 'commonjs'), '-e',
-      code + '\nconsole.log(JSON.stringify(globalThis.__result));',
-    ], { encoding: 'utf8', timeout: 5000 })
+    const output = runNodeProgram(code + '\nconsole.log(JSON.stringify(globalThis.__result));', format)
     expect(JSON.parse(output)).toEqual([7, 'D', 'ReferenceError', 'undefined'])
   })
 
