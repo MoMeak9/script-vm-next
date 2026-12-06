@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
@@ -36,11 +36,13 @@ function runChild(root, includes, file, timeoutMs) {
   })
 }
 
-/** Compare one outcome with the case's expectation. `compileError` is set when
- * compilation (VM) failed; native parse/resolution errors surface on import. */
-export function judge(metadata, outcome, compileError) {
+/** Compare one outcome with the case's expectation. Natively, parse and
+ * resolution errors surface on import; the VM must reject such a case while
+ * compiling (`compileError`), never by failing later at run time. */
+export function judge(metadata, outcome, compileError, engine = 'native') {
   const negative = metadata.negative
   if (negative && ['parse', 'early', 'resolution'].includes(negative.phase)) {
+    if (engine === 'vm' && !compileError) return { status: 'fail', detail: `Expected a compile-time ${negative.phase} ${negative.type}; compilation succeeded` }
     if (compileError) {
       const type = compileError.cause?.name ?? compileError.name
       const stageOk = negative.phase === 'resolution' ? ['parse', 'bundle'].includes(compileError.stage) : compileError.stage === 'parse'
@@ -58,8 +60,8 @@ export function judge(metadata, outcome, compileError) {
   return outcome.ok ? { status: 'pass' } : { status: 'fail', timeout: outcome.timeout, detail: `Unexpected failure: ${outcome.name}: ${outcome.message}` }
 }
 
-export async function auditModuleCase({ root, path, metadata, transform, workDir, timeoutMs = 10000 }) {
-  const file = join(root, path)
+export async function auditModuleCase({ root, caseRoot = root, path, metadata, transform, workDir, timeoutMs = 10000 }) {
+  const file = join(caseRoot, path)
   const native = judge(metadata, await runChild(root, metadata.includes, file, timeoutMs))
   if (native.status !== 'pass') return { path, status: 'fail', engine: 'native', failure: 'native-oracle', detail: native.detail }
   let compileError
@@ -69,7 +71,7 @@ export async function auditModuleCase({ root, path, metadata, transform, workDir
     writeFileSync(output, transform(file, { format: 'esm', bundle: true }))
   } catch (error) { compileError = error }
   const vmOutcome = compileError ? undefined : await runChild(root, metadata.includes, output, timeoutMs)
-  const verdict = judge(metadata, vmOutcome, compileError)
+  const verdict = judge(metadata, vmOutcome, compileError, 'vm')
   return verdict.status === 'pass' ? { path, status: 'pass' } : { path, status: 'fail', engine: 'vm', failure: 'vm', ...verdict }
 }
 
@@ -100,15 +102,27 @@ export function collectModuleCases(root) {
   return { cases, excluded }
 }
 
+/** Upstream module tests are `.js` files outside any package scope, which
+ * Node would load as CommonJS when they contain no import or export. Copy them
+ * under a `"type": "module"` package so both the oracle and the bundler treat
+ * every case and fixture as an ES module. */
+export function stageModuleTree(root, workDir) {
+  const caseRoot = join(workDir, 'cases')
+  for (const dir of MODULE_DIRS) if (existsSync(join(root, dir))) cpSync(join(root, dir), join(caseRoot, dir), { recursive: true })
+  writeFileSync(join(caseRoot, 'package.json'), '{ "type": "module" }\n')
+  return caseRoot
+}
+
 export async function runModuleAudit({ root, cases, transform, workers = Math.max(2, availableParallelism() - 1) }) {
   const workDir = mkdtempSync(join(tmpdir(), 'script-vm-module-audit-'))
   const results = new Array(cases.length)
   let next = 0
   try {
+    const caseRoot = stageModuleTree(root, workDir)
     await Promise.all(Array.from({ length: Math.min(workers, cases.length) }, async () => {
       while (next < cases.length) {
         const index = next++
-        results[index] = await auditModuleCase({ root, ...cases[index], transform, workDir })
+        results[index] = await auditModuleCase({ root, caseRoot, ...cases[index], transform, workDir })
       }
     }))
   } finally { rmSync(workDir, { recursive: true, force: true }) }

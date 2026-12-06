@@ -254,6 +254,8 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     }
   }
   function deleteGlobal(name) {
+    // A host lexical binding is a declarative binding: it cannot be deleted.
+    if (!(name in globalObject) && hostLexicalDeclared(name)) return false;
     return intrinsicReflectDelete(globalObject, name);
   }
 
@@ -261,13 +263,19 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
   // host's global lexical environment, not on the global object. Only the
   // identifier itself is evaluated, by indirect eval in the global scope; a
   // host that forbids dynamic evaluation (CSP) keeps the global-object result.
+  var hostEvaluation = { blocked: false };
   function hostEvaluate(code) {
+    // Once a CSP blocks evaluation, stop trying (each attempt can be reported).
+    if (hostEvaluation.blocked) return null;
     try {
       return { value: intrinsicEval(code) };
     } catch (error) {
-      // EvalError: dynamic evaluation is forbidden. SyntaxError: the generated
-      // helper is invalid for this name (for example a strict reserved word).
-      if (error instanceof intrinsicEvalError || error instanceof intrinsicSyntaxError) return null;
+      if (error instanceof intrinsicEvalError) {
+        hostEvaluation.blocked = true;
+        return null;
+      }
+      // The generated helper is invalid for this name (a strict reserved word).
+      if (error instanceof intrinsicSyntaxError) return null;
       throw error;
     }
   }
@@ -277,7 +285,9 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     return result.value;
   }
   function typeofGlobal(name) {
-    if (name in globalObject) return typeof globalObject[name];
+    // Read first: Node 20's contextified globals also run accessors for the in operator.
+    var value = globalObject[name];
+    if (value !== undefined || name in globalObject) return typeof value;
     var result = name === 'arguments' || name === 'eval' ? null : hostEvaluate('typeof ' + name);
     return result === null ? 'undefined' : result.value;
   }
@@ -285,14 +295,22 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
   // Returns true when a host lexical binding received the value. Inside the
   // generated functions, arguments and eval name the function's own bindings,
   // so they never resolve to a host declaration.
-  function writeHostLexical(name, value) {
-    if (name === 'arguments' || name === 'eval') return false;
+  function hostLexicalWriter(name) {
+    if (name === 'arguments' || name === 'eval') return null;
     var writer = hostLexicalWriters[name];
     if (writer === undefined) {
       var declared = hostEvaluate('(function () { try { ' + name + '; return true; } catch (error) { return false; } })');
       var setter = hostEvaluate('(function (value) { ' + name + ' = value; })');
       writer = hostLexicalWriters[name] = declared === null || setter === null ? null : { declared: declared.value, set: setter.value };
     }
+    return writer;
+  }
+  function hostLexicalDeclared(name) {
+    var writer = hostLexicalWriter(name);
+    return writer !== null && writer.declared();
+  }
+  function writeHostLexical(name, value) {
+    var writer = hostLexicalWriter(name);
     if (writer === null || !writer.declared()) return false;
     writer.set(value);
     return true;
@@ -539,7 +557,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       }
       // Parameter expressions run when the generator is called, before its first
       // next(). A concise method keeps this eager wrapper non-constructable.
-      var run = function (receiver, values) {
+      var entry = function (receiver, values) {
         var args = argumentValues(values, closure)
         var frame = prepareGenerator(functionId, parentEnv, receiver, args)
         // The native wrapper creates the generator object from its own
@@ -547,24 +565,24 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
         generator.prototype = closure.prototype
         return generator(frame, receiver, args)
       }
-      closure = { invoke() { 'use strict'; return run(this, arguments) } }.invoke
+      closure = { invoke() { 'use strict'; return entry(this, arguments) } }.invoke
       intrinsicObjectSetPrototypeOf(closure, intrinsicObjectGetPrototypeOf(generator))
       intrinsicObjectDefineProperty(closure, 'prototype', { value: generator.prototype, writable: true })
     } else if (meta.async) {
-      var run = function (receiver, values, target) {
+      var entry = function (receiver, values, target) {
         return executeAsync(functionId, parentEnv, receiver, argumentValues(values, closure), target)
       }
-      closure = async function () { 'use strict'; return await run(this, arguments, new.target) }
+      closure = async function () { 'use strict'; return await entry(this, arguments, new.target) }
     } else if (meta.method) {
-      var run = function (receiver, values) {
+      var entry = function (receiver, values) {
         return executeSync(functionId, parentEnv, receiver, argumentValues(values, closure), undefined)
       }
-      closure = { invoke() { 'use strict'; return run(this, arguments) } }.invoke
+      closure = { invoke() { 'use strict'; return entry(this, arguments) } }.invoke
     } else {
-      var run = function (receiver, values, target) {
+      var entry = function (receiver, values, target) {
         return executeSync(functionId, parentEnv, receiver, argumentValues(values, closure), target)
       }
-      closure = function () { 'use strict'; return run(this, arguments, new.target) }
+      closure = function () { 'use strict'; return entry(this, arguments, new.target) }
     }
     intrinsicObjectDefineProperty(closure, 'name', {
       value: meta.name === null ? '' : meta.name,

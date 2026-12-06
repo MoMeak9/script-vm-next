@@ -488,10 +488,22 @@ function transformModule(
           const target = (violation.isUpdateExpression() ? violation.get('argument')
             : violation.isAssignmentExpression() || violation.isForXStatement() ? violation.get('left') : null) as NodePath | null
           if (!target) throw new Error(`Cannot assign to imported binding '${spec.local.name}' in '${moduleId}'`)
-          const writes: NodePath<types.Identifier>[] = []
-          if (target.isIdentifier()) writes.push(target)
-          else target.traverse({ Identifier(identifier) { if (identifier.node.name === spec.local.name && identifier.scope.getBinding(spec.local.name) === binding) writes.push(identifier) } })
-          for (const write of writes) write.replaceWith(immutableImportTarget(access, spec.local.name))
+          // Only assignment targets are rewritten, never property keys; a
+          // shorthand `{ x }` pattern keeps its key and loses the shorthand.
+          const writes = (target.getOuterBindingIdentifierPaths()[spec.local.name] ?? []) as NodePath<types.Identifier>[]
+          for (const write of [].concat(writes) as NodePath<types.Identifier>[]) {
+            const replacement = immutableImportTarget(access, spec.local.name)
+            if (write.parentPath.isObjectProperty() && write.key === 'value') {
+              write.parentPath.node.shorthand = false
+              write.parentPath.node.key = types.identifier(spec.local.name)
+              write.parentPath.node.value = replacement
+            } else if (write.parentPath.isAssignmentPattern() && write.parentPath.parentPath.isObjectProperty({ shorthand: true })) {
+              write.parentPath.parentPath.node.shorthand = false
+              write.replaceWith(replacement)
+            } else {
+              write.replaceWith(replacement)
+            }
+          }
         }
         for (const reference of binding.referencePaths) {
           if (reference.parentPath.isExportSpecifier()) continue
@@ -516,7 +528,9 @@ function transformModule(
         declaration.id = program!.scope.generateUidIdentifier('default')
         exports.get('default')!.local = declaration.id.name
         p.replaceWith(declaration)
-        program!.unshiftContainer('body', types.expressionStatement(types.callExpression(
+        // The prelude runs at instantiation, before cyclic importers can
+        // observe the hoisted function.
+        prelude.push(types.expressionStatement(types.callExpression(
           types.memberExpression(types.memberExpression(types.identifier(notifyIdentifier), types.identifier('Object')), types.identifier('defineProperty')),
           [types.identifier(declaration.id.name), types.stringLiteral('name'), types.objectExpression([
             types.objectProperty(types.identifier('value'), types.stringLiteral('default')),

@@ -279,6 +279,13 @@ describe('ES2015 module semantics from the Test262 module audit', () => {
     }
   })
 
+  it('names a hoisted anonymous default function before cyclic importers run', async () => {
+    await compareModules({
+      'entry.mjs': "import { name } from './cycle.mjs'; export { name }; export default function () {}",
+      'cycle.mjs': "import f from './entry.mjs'; export const name = f.name;",
+    }, module => module.name)
+  })
+
   it('throws TypeError only when a write to an imported binding executes', async () => {
     expect(await compareModules({
       'entry.mjs': `
@@ -287,12 +294,13 @@ describe('ES2015 module semantics from the Test262 module audit', () => {
         const attempt = write => { try { write(); return 'no error'; } catch (error) { return error.constructor.name; } };
         export const results = [
           attempt(() => { value = 2; }), attempt(() => { value += 1; }), attempt(() => { value++; }),
-          attempt(() => { [value] = [3]; }), attempt(() => { ns = null; }), value, typeof ns,
+          attempt(() => { [value] = [3]; }), attempt(() => { ({ value } = { value: 4 }); }), attempt(() => { ({ value: value } = { value: 4 }); }),
+          attempt(() => { ({ value = 5 } = {}); }), attempt(() => { for ({ value } of [{ value: 6 }]); }), attempt(() => { ns = null; }), value, typeof ns,
         ];
         if (false) value = 0;
       `,
       'dep.mjs': 'export let value = 1;',
-    }, module => module.results)).toEqual(['TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 1, 'object'])
+    }, module => module.results)).toEqual(['TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 1, 'object'])
   })
 
   it('implements module namespace exotic object internal methods', async () => {
