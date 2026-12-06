@@ -13,7 +13,8 @@ jobs:
   core:
     name: Node.js ${{ matrix.node }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The ES2015 Test262 gate alone takes about 6-10 minutes per Node version.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -50,7 +51,7 @@ jobs:
   package-and-browser:
     name: Node.js 24 / package and browser
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       npm_config_registry: https://registry.npmjs.org
       pnpm_config_verify_deps_before_run: 'false'

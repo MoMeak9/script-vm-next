@@ -68,6 +68,8 @@ Selection is explicit in the manifest; the runner does not discover or silently 
 | `language/types` | 106 |
 | `language/white-space` | 51 |
 
+Selection follows upstream `features` labels, so cases that use later syntax without a label are included when they pass. About 110 `async`/`await` syntax tests are in this group. Cases that call the `Function` constructor are included too: it evaluates in the host's global scope and is not rejected (see the [compatibility matrix](compatibility.md)).
+
 Three further groups of in-scope files are left out on purpose, and none of them is counted as passing:
 
 | Group | Files | Reason |
@@ -89,7 +91,7 @@ A broader audit against compiler base `c634222` evaluated **231 files / 451 vari
 3. Load the unmodified official `sta.js`, `assert.js`, and requested harness includes into a fresh Node VM realm. Harness failures always fail the case and cannot satisfy runtime-negative expectations.
 4. Run the native source as an oracle/harness sanity check, then compile the **test program** through the built `compileSource` public API with the explicit selected `runtime` option and execute the emitted VM program in another fresh realm. Harness helpers stay native, as they do in an ordinary Test262 host; the actual tested syntax runs through the compiler.
 5. Parse/early negatives require a parse-stage `SYNTAX_ERROR` with the expected underlying constructor name. A later unsupported-feature/compiler error cannot pass as a parse negative. Runtime negatives require the exact expected exception constructor from the test realm; matching an error's text or `name` is insufficient. Invalid emitted JavaScript cannot satisfy a runtime-negative expectation.
-6. Enforce a one-second execution limit per script and a thirty-second wall-clock deadline per variant, including compilation; the deadline only absorbs scheduling and garbage-collection pauses on busy runners. One reusable worker per spare CPU (at least two) provides isolation from compiler stalls, and each worker is replaced after 500 variants to bound memory growth. A full local run of both runtimes takes about three minutes on ten cores; a four-core CI runner uses three workers. Timed-out/crashed workers are terminated and replaced so the remaining results are still reported. Each variant gets fresh execution realms; no test globals are shared.
+6. Enforce a one-second execution limit per script and a thirty-second wall-clock deadline per variant, including compilation; the deadline only absorbs scheduling and garbage-collection pauses on busy runners. One reusable worker per spare CPU (at least two) provides isolation from compiler stalls, and each worker is replaced after 500 variants to bound memory growth. A full local run of both runtimes takes about three minutes on ten cores. On GitHub's four-core runners (three workers) the step measured about 10 minutes on Node.js 22 and 6 minutes on Node.js 24; jobs allow 30 minutes. That fits without sharding, so the corpus is not sharded. Each Node version already runs as its own job, and `--runtime=auto|full` remains available for a split if the corpus grows. Timed-out/crashed workers are terminated and replaced so the remaining results are still reported. Each variant gets fresh execution realms; no test globals are shared.
 
 Node VM contexts and workers are test isolation/resource controls, not a security sandbox for arbitrary untrusted tests. Only the reviewed, pinned upstream corpus is executed.
 
