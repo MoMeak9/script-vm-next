@@ -21,6 +21,11 @@ export interface ScriptVmPluginOptions {
   external?: string[]
   /** Keep debug instruction listings in the artifact. */
   debug?: boolean
+  /**
+   * Pass a source map v3 to the host (default true): bytecode instruction
+   * starts map to the entry and its inlined dependencies.
+   */
+  sourcemap?: boolean
 }
 
 interface CacheEntry {
@@ -87,6 +92,7 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
     runtime: options.runtime,
     external: options.external,
     debug: options.debug,
+    sourcemap: options.sourcemap !== false,
   }
   let root = process.cwd()
   let entrySet: Set<string> | null = null
@@ -132,9 +138,8 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
       for (const input of output.watchFiles ?? []) {
         if (input !== file) this.addWatchFile(input)
       }
-      // The VM artifact has no source map yet; an empty map tells the host the
-      // generated code does not map back to the original entry.
-      return { code: output.code, map: { mappings: '' } }
+      // Without a map, an empty one tells the host the code does not map back.
+      return { code: output.code, map: output.map ?? { mappings: '' } }
     },
     watchChange(id) {
       const changed = realpath(id) ?? path.resolve(id)

@@ -55,6 +55,8 @@ export function emitBytecode(program: AllocationResult, format: ProgramArtifact[
 
   const bytecode: number[] = []
   const debugInstructions: string[] = []
+  // [pc, line, column] for each instruction start whose position changes.
+  const sourcePositions: Array<[number, number, number]> = []
 
   for (const fn of program.functions) {
     const labels = new Map<string, number>()
@@ -71,6 +73,12 @@ export function emitBytecode(program: AllocationResult, format: ProgramArtifact[
       }
 
       debugInstructions.push(`${fn.id}:${JSON.stringify(instruction)}`)
+      if (instruction.loc && instruction.op !== 'parameter_end') {
+        const last = sourcePositions[sourcePositions.length - 1]
+        if (!last || last[1] !== instruction.loc.line || last[2] !== instruction.loc.column) {
+          sourcePositions.push([bytecode.length, instruction.loc.line, instruction.loc.column])
+        }
+      }
 
       switch (instruction.op) {
         case 'enter_scope':
@@ -224,6 +232,7 @@ export function emitBytecode(program: AllocationResult, format: ProgramArtifact[
     entryFunctionId: program.entryFunctionId,
     exportNames,
     debugInfo: debug ? { instructions: debugInstructions } : undefined,
+    sourcePositions,
   }
   artifact.runtimeRequirements = analyzeRuntimeRequirements(artifact)
   return artifact

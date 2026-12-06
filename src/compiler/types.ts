@@ -24,6 +24,11 @@ export interface CompileOptions {
   external?: string[]
   basePath?: string
   debug?: boolean
+  /**
+   * Return a source map v3 in `map`. When an output file is written, the map is
+   * written beside it as `<output>.map` and referenced by a sourceMappingURL.
+   */
+  sourcemap?: boolean
   obfuscate?: boolean
   obfuscateOptions?: Record<string, unknown>
 }
@@ -77,6 +82,12 @@ export interface ProgramArtifact {
   debugInfo?: {
     instructions: string[]
   }
+  /**
+   * Compiler-side position table, not serialized into the program:
+   * `[pc, line, column]` of each bytecode instruction start (one-based line,
+   * zero-based column in the text given to compileProgram).
+   */
+  sourcePositions?: Array<[number, number, number]>
 }
 
 export interface BundleResult {
@@ -95,4 +106,20 @@ export interface CompiledOutput {
    * watcher. Paths whose absence affected resolution are not included.
    */
   watchFiles?: string[]
+  /**
+   * Source map v3 (when `sourcemap: true`): each bytecode instruction start in
+   * the serialized program maps to the original statement or expression.
+   */
+  map?: SourceMapV3
+}
+
+export interface SourceMapV3 {
+  version: 3
+  file?: string | null
+  names: string[]
+  sourceRoot?: string
+  sources: (string | null)[]
+  sourcesContent?: (string | null)[]
+  mappings: string
+  ignoreList?: number[]
 }

@@ -4,7 +4,10 @@ export type BindingRef =
 
 export type SlotKind = 'var' | 'let' | 'const' | 'param' | 'function' | 'catch' | 'function-name'
 
-export type IRInstruction =
+/** Position in the compiled source text: one-based line, zero-based column. */
+export interface SourceLoc { line: number; column: number }
+
+export type IRInstruction = (
   | { op: 'label'; name: string }
   | { op: 'enter_scope'; slots: number[] }
   | { op: 'leave_scope' }
@@ -43,6 +46,7 @@ export type IRInstruction =
   | { op: 'object_set'; object: number; key: number; value: number }
   | { op: 'delete_prop'; dst: number; object: number; property: number; strict?: boolean }
   | { op: 'load_new_target'; dst: number }
+) & { loc?: SourceLoc }
 
 export interface FunctionIR {
   id: number

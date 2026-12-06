@@ -86,7 +86,7 @@
               {
                 "@type": "Question",
                 "name": "可以在 Vite 构建中使用 script-vm-next 吗？",
-                "acceptedAnswer": { "@type": "Answer", "text": "可以保护选定的入口。Node 包提供 @momeak/script-vm-next/vite 插件的入口模式：Vite 加载配置的入口时，插件调用文件 API 将它连同内联依赖一起虚拟化，已验证生产构建与 vite build --watch 自动重建。Vite alias 和上游 loader 不作用于受保护入口，暂不生成 source map。Rollup、webpack、esbuild、Rspack、Babel 与逐模块模式仍在规划中，见构建工具插件规划。" }
+                "acceptedAnswer": { "@type": "Answer", "text": "可以保护选定的入口。Node 包提供 @momeak/script-vm-next/vite 插件的入口模式：Vite 加载配置的入口时，插件调用文件 API 将它连同内联依赖一起虚拟化，已验证生产构建与 vite build --watch 自动重建。Vite alias 和上游 loader 不作用于受保护入口，插件会把映射到字节码指令的 source map 交给 Vite。Rollup、webpack、esbuild、Rspack、Babel 与逐模块模式仍在规划中，见构建工具插件规划。" }
               },
               {
                 "@type": "Question",
@@ -203,7 +203,7 @@
           <details><summary>script-vm-next 会把源码上传到服务器吗？</summary><p>演示页在浏览器本地 Worker 中完成编译，不会把源码上传到编译服务器。只有你点击「运行产物」时才执行程序。</p></details>
           <details><summary>为什么只写 console.log，生成的代码里也有 VM？</summary><p>编译产物包含字节码和执行这些字节码所需的解释器。默认 auto 模式会分析所有已编译函数，保留所需的指令、执行方式和辅助函数，为简单程序生成所需的 VM 子集。</p></details>
           <details><summary>这个 Demo 支持哪些 JavaScript 和模块语法？</summary><p>演示页接受单文件脚本，提供闭包、类、迭代器与异步函数等示例。它不支持模块导入导出、require、动态 import() 或 DOM；项目的 ES2015 语言支持由门禁 Test262 基线验证，直接 eval、尾调用优化与宿主内建库不在范围内，具体语法和语义边界见<a href="https://github.com/MoMeak9/script-vm-next/blob/main/docs/compatibility.md" target="_blank" rel="noopener noreferrer">兼容性矩阵</a>。</p></details>
-          <details><summary>可以在 Vite 构建中使用 script-vm-next 吗？</summary><p>可以保护选定的入口。Node 包提供 <code>@momeak/script-vm-next/vite</code> 插件的入口模式：Vite 加载配置的入口时，插件调用文件 API 将它连同内联依赖一起虚拟化，已验证生产构建与 <code>vite build --watch</code> 自动重建。Vite alias 和上游 loader 不作用于受保护入口，暂不生成 source map。Rollup、webpack、esbuild、Rspack、Babel 与逐模块模式仍在规划中，见<a href="https://github.com/MoMeak9/script-vm-next/blob/main/docs/build-tool-plugins.md" target="_blank" rel="noopener noreferrer">构建工具插件规划</a>。</p></details>
+          <details><summary>可以在 Vite 构建中使用 script-vm-next 吗？</summary><p>可以保护选定的入口。Node 包提供 <code>@momeak/script-vm-next/vite</code> 插件的入口模式：Vite 加载配置的入口时，插件调用文件 API 将它连同内联依赖一起虚拟化，已验证生产构建与 <code>vite build --watch</code> 自动重建。Vite alias 和上游 loader 不作用于受保护入口，插件会把映射到字节码指令的 source map 交给 Vite。Rollup、webpack、esbuild、Rspack、Babel 与逐模块模式仍在规划中，见<a href="https://github.com/MoMeak9/script-vm-next/blob/main/docs/build-tool-plugins.md" target="_blank" rel="noopener noreferrer">构建工具插件规划</a>。</p></details>
           <details><summary>下载的编译产物也处于沙箱中吗？</summary><p>下载产物使用运行宿主的全局对象与权限，本身不提供安全沙箱。Demo 的执行限制由页面单独提供：程序运行在隔离 Worker 中，禁用网络和 DOM，并有超时与日志上限。</p></details>
           <details><summary>现在可以通过 npm 安装 script-vm-next 吗？</summary><p>当前目标版本为 0.2.0-beta.1，npm 包尚未发布。你可以从 GitHub 获取源码，按照 README 本地构建并验证安装包；以仓库发布状态为准。</p></details>
         </section>

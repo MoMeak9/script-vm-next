@@ -209,6 +209,18 @@ describe('Vite plugin, entry mode', () => {
     expect(output).toContain('exports.base = 40')
   }, 60_000)
 
+  it('passes the source map of the entry and its inlined dependency to the host', async () => {
+    const source = writeFixture()
+    const outDir = temporaryDirectory('script-vm-vite-map-')
+    const config = viteConfig(source, outDir, true)
+    await build({ ...config, build: { ...config.build, sourcemap: true } })
+    const map = JSON.parse(readFileSync(path.join(outDir, 'entry.mjs.map'), 'utf8'))
+    const names = map.sources.map((item: string) => path.basename(item)).sort()
+    expect(names).toEqual(['entry.mjs', 'leaf.mjs'])
+    expect(map.mappings.length).toBeGreaterThan(0)
+    expect(map.sourcesContent).toEqual(expect.arrayContaining([leafSource(1)]))
+  }, 60_000)
+
   it('rejects missing entries and unimplemented modes', async () => {
     const source = writeFixture()
     const outDir = temporaryDirectory('script-vm-vite-error-')

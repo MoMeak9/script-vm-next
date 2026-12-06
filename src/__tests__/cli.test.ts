@@ -26,6 +26,18 @@ describe('cli', () => {
     expect(globalObject.__result).toBe(42)
   })
 
+  it('writes a source map beside the output with --sourcemap', () => {
+    const dir = makeTempDir('script-vm-next-cli-map-')
+    writeTempFile(dir, 'input.js', 'var x = 41 + 1\n__result = x\n')
+    execFileSync(process.execPath, [cliPath, 'input.js', '-o', 'output.vm.js', '-f', 'iife', '--sourcemap'], { cwd: dir, stdio: 'pipe' })
+    const output = fs.readFileSync(path.join(dir, 'output.vm.js'), 'utf-8')
+    expect(output.trimEnd().endsWith('//# sourceMappingURL=output.vm.js.map')).toBe(true)
+    const map = JSON.parse(fs.readFileSync(path.join(dir, 'output.vm.js.map'), 'utf-8'))
+    expect(map).toMatchObject({ version: 3, file: 'output.vm.js', sources: ['input.js'] })
+    expect(map.mappings.length).toBeGreaterThan(0)
+    expect(runIifeCode(output).__result).toBe(42)
+  })
+
   it('supports the transform subcommand', () => {
     const dir = makeTempDir('script-vm-next-cli-transform-')
     writeTempFile(dir, 'entry.js', 'var ok = true\n__result = ok\n')

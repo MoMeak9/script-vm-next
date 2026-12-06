@@ -1,5 +1,5 @@
 import * as t from '@babel/types'
-import type { BindingRef, FunctionIR, IRInstruction, LoweredProgram, SlotKind } from './ir'
+import type { BindingRef, FunctionIR, IRInstruction, LoweredProgram, SlotKind, SourceLoc } from './ir'
 
 interface LoopLabels {
   breakLabel: string
@@ -51,6 +51,8 @@ class FunctionBuilder {
   slotNames: string[] = []
   slotKinds: SlotKind[] = []
   instructions: IRInstruction[] = []
+  /** Source position of the statement or expression being lowered. */
+  loc: SourceLoc | undefined
   regCounter = 0
   labelCounter = 0
   loopStack: LoopLabels[] = []
@@ -114,6 +116,7 @@ class FunctionBuilder {
   }
 
   emit(instruction: IRInstruction) {
+    if (this.loc && instruction.op !== 'label') instruction.loc = this.loc
     this.instructions.push(instruction)
   }
 
@@ -417,7 +420,24 @@ class ModuleLowerer {
     return dst
   }
 
+  /** Lower `node` with its source position attached to emitted instructions. */
+  private located<T>(node: t.Node, builder: FunctionBuilder, lower: () => T): T {
+    const start = node.loc?.start
+    if (!start) return lower()
+    const previous = builder.loc
+    builder.loc = { line: start.line, column: start.column }
+    try {
+      return lower()
+    } finally {
+      builder.loc = previous
+    }
+  }
+
   private compileStatement(statement: t.Statement, builder: FunctionBuilder, scope: ScopeFrame, statementLabels: string[] = []) {
+    this.located(statement, builder, () => this.compileStatementAt(statement, builder, scope, statementLabels))
+  }
+
+  private compileStatementAt(statement: t.Statement, builder: FunctionBuilder, scope: ScopeFrame, statementLabels: string[]) {
     if (t.isFunctionDeclaration(statement)) {
       if (builder.annexBFunctions.has(statement) && statement.id) {
         const lexical = builder.resolve(scope, statement.id.name)
@@ -788,6 +808,10 @@ class ModuleLowerer {
   }
 
   private compileExpression(expression: t.Expression, builder: FunctionBuilder, scope: ScopeFrame): number {
+    return this.located(expression, builder, () => this.compileExpressionAt(expression, builder, scope))
+  }
+
+  private compileExpressionAt(expression: t.Expression, builder: FunctionBuilder, scope: ScopeFrame): number {
     if (t.isDoExpression(expression) && expression.body.extra?.vmClassEvaluation) {
       const statements = expression.body.body
       const classScope = builder.createScope(scope)

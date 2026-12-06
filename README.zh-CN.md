@@ -80,7 +80,9 @@ const code = transform('./input.js', { format: 'iife' })
 
 `compile(inputPath, outputPath?, options?)` 和 `transform(inputPath, options?)` 都以文件路径作为输入。`transform` 返回生成代码字符串；`compile` 返回与源码 API 相同的 `{ code, artifact }` 结构。省略 `outputPath` 时，会根据最终格式在输入文件旁写入 `.vm.js`、`.vm.mjs` 或 `.vm.cjs` 文件；传入 `null` 则不写文件。
 
-文件 API 支持 `format: 'auto' | 'iife' | 'esm' | 'cjs'`、`runtime: 'auto' | 'full'`（默认为 `auto`）、`bundle`（默认为 `true`）、`external: string[]` 和 `debug`。自动格式检测会结合文件扩展名与模块语法。模块加载和输出格式的当前边界见[兼容性矩阵（英文）](docs/compatibility.md)。预留的 `obfuscate` 选项尚未实现，传入后会被拒绝。
+文件 API 支持 `format: 'auto' | 'iife' | 'esm' | 'cjs'`、`runtime: 'auto' | 'full'`（默认为 `auto`）、`bundle`（默认为 `true`）、`external: string[]`、`debug` 和 `sourcemap`。自动格式检测会结合文件扩展名与模块语法。模块加载和输出格式的当前边界见[兼容性矩阵（英文）](docs/compatibility.md)。预留的 `obfuscate` 选项尚未实现，传入后会被拒绝。
+
+传入 `sourcemap: true` 时，返回值的 `map` 中带有 source map v3。映射覆盖序列化程序中每条字节码指令的起点：每个起点都对应它所编译自的语句或表达式在原文件中的行列，覆盖入口和所有被内联的模块。解释器与包装代码不参与映射，因此调试器无法按原始源码单步执行。写出输出文件时，map 以 `<output>.map` 写在旁边，sources 使用相对路径，输出末尾附 `sourceMappingURL` 注释。`compileSource` 和 `compileModule` 也接受 `sourcemap` 选项，以 `filename` 作为来源。VM 抛出的异常栈暂不报告原始位置。
 
 `compile` 的返回值还包含 `watchFiles`：入口、所有被内联的依赖、已读取其模块类型的原生 `file:` 依赖，以及决定模块格式或包解析结果的 `package.json`，均为绝对真实路径。构建工具把这些文件注册到自己的 watcher。因文件“不存在”而影响解析的路径（例如之后新建的更近一层 `node_modules` 包）不会列出。
 
@@ -97,7 +99,7 @@ const { code } = compileModule(
 
 `compileModule(source, options?)` 把以字符串给出的单个 ES 模块虚拟化，返回 ESM 格式的 `{ code, artifact }`。它不读文件、不运行解析器，也不执行输入；`filename` 只用于诊断，可以不存在。所有依赖都保留为原生 import，原始 specifier（含相对路径、alias 和 query）和源码顺序不变，包括副作用导入，由构建工具的解析器链接（`externalizeAll`，也是唯一模式）。`export * from` 和对导入绑定的再导出由宿主原生链接。本地导出是 VM 模块的实时绑定；缺失的命名导入仍是原生链接期 `SyntaxError`。
 
-原生模块与虚拟化模块形成循环时，结果遵循原生 ESM 的实例化语义：导出的函数声明可以在模块求值前调用（首次调用时实例化 VM 模块），`export var` 读到 `undefined`，其他导出在未初始化时抛出 `ReferenceError`。在首次调用前取得的导出函数是转发包装，而不是 VM 函数本身。VM 模块体仍在求值期间，原生模块回调读取它的 `let`、`const`、`class` 和 `var` 导出会得到 `undefined`，直到模块体执行完毕。选项为 `filename`、`runtime: 'auto' | 'full'`、`debug` 和 `externalizeAll: true`。不支持 import attributes、`import.meta` 和顶层 `await`，每个产物各自内嵌一份运行时。这一 API 是计划中逐模块构建模式的基础，见[构建工具插件规划](docs/build-tool-plugins.md)。
+原生模块与虚拟化模块形成循环时，结果遵循原生 ESM 的实例化语义：导出的函数声明可以在模块求值前调用（首次调用时实例化 VM 模块），`export var` 读到 `undefined`，其他导出在未初始化时抛出 `ReferenceError`。在首次调用前取得的导出函数是转发包装，而不是 VM 函数本身。VM 模块体仍在求值期间，原生模块回调读取它的 `let`、`const`、`class` 和 `var` 导出会得到 `undefined`，直到模块体执行完毕。选项为 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap` 和 `externalizeAll: true`。不支持 import attributes、`import.meta` 和顶层 `await`，每个产物各自内嵌一份运行时。这一 API 是计划中逐模块构建模式的基础，见[构建工具插件规划](docs/build-tool-plugins.md)。
 
 ## Vite 插件：受保护入口
 
@@ -110,13 +112,13 @@ export default {
 }
 ```
 
-`scriptVmNext({ entries, runtime?, external?, debug? })` 按 Vite root 解析所列的磁盘入口，并在 Vite 加载这些入口时接管它们：调用 `compile(entry, null, { format: 'esm', runtime, external, debug })`，把返回的 ESM 代码作为该模块交给 Vite，不会在源码旁写入任何文件。每个入口连同文件 API 内联的依赖一起虚拟化；`watchFiles` 中的每个路径都会注册到宿主 watcher，因此在 `vite build --watch` 中，被内联的依赖或相关 `package.json` 变化时入口会自动重建。同一构建进程内，只有 `watchFiles` 中某个文件的内容变化时才会重新编译该入口。构建中的其他模块保持不变。
+`scriptVmNext({ entries, runtime?, external?, debug?, sourcemap? })` 按 Vite root 解析所列的磁盘入口，并在 Vite 加载这些入口时接管它们：调用 `compile(entry, null, { format: 'esm', runtime, external, debug, sourcemap })`，把返回的 ESM 代码作为该模块交给 Vite，不会在源码旁写入任何文件。每个入口连同文件 API 内联的依赖一起虚拟化；`watchFiles` 中的每个路径都会注册到宿主 watcher，因此在 `vite build --watch` 中，被内联的依赖或相关 `package.json` 变化时入口会自动重建。同一构建进程内，只有 `watchFiles` 中某个文件的内容变化时才会重新编译该入口。构建中的其他模块保持不变。
 
 首个版本只提供 `mode: 'entry'`，适用范围如下：
 
 - 受保护入口内部的 import 沿用文件 API 的 Node 解析规则，而不是宿主的解析。Vite `resolve.alias`、虚拟模块，以及转换源码的插件或 loader（TypeScript、JSX、CSS 导入等）不作用于入口及其内联依赖。
 - CommonJS 文件、`node:` 内置模块和 `external` 指定的模块保留为原生 import，由宿主解析和打包。
-- 生成代码暂无 source map，插件向宿主报告空映射。
+- 插件把编译器的 source map 交给 Vite（选项 `sourcemap`，默认 `true`），开启 `build.sourcemap` 时产物 map 可把字节码指令映射回入口及其内联依赖。
 - 已用同一 fixture 对比开启与关闭插件的产物，验证 Vite 生产构建与 `vite build --watch`。Rollup、webpack、esbuild、Rspack、Babel 适配、逐模块虚拟化和开发服务器 HMR 见[构建工具插件规划](docs/build-tool-plugins.md)。
 - 插件依赖 [unplugin](https://github.com/unjs/unplugin)，需要 Node.js ^20.19 或 >=22.12，与 Vite 7 及以上版本一致。
 
@@ -130,7 +132,7 @@ node output.vm.js
 npx @momeak/script-vm-next --help
 ```
 
-也支持 `transform` 子命令。选项包括 `--format auto|iife|esm|cjs`、`--runtime auto|full`（默认为 `auto`）、`--no-bundle`、`--external module-a,module-b` 和 `--debug`。编译失败时返回非零退出码，并输出诊断代码；可获取源代码位置时，也会一并报告。
+也支持 `transform` 子命令。选项包括 `--format auto|iife|esm|cjs`、`--runtime auto|full`（默认为 `auto`）、`--no-bundle`、`--external module-a,module-b`、`--debug` 和 `--sourcemap`（写出 `<output>.map`）。编译失败时返回非零退出码，并输出诊断代码；可获取源代码位置时，也会一并报告。
 
 ## 语言支持边界
 

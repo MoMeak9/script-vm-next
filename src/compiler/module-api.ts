@@ -14,6 +14,8 @@ export interface CompileModuleOptions {
    * only mode: the string API never reads or resolves dependencies).
    */
   externalizeAll?: true
+  /** Return a source map v3 in `map`, with `filename` as its source. */
+  sourcemap?: boolean
 }
 
 /**
@@ -39,7 +41,10 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     })
   }
   const runtime = resolveRuntimeMode(options.runtime, filename)
-  const linked = compileStep('bundle', filename, () => bundleModuleSource(source, filename))
+  if (options.sourcemap !== undefined && typeof options.sourcemap !== 'boolean') {
+    throw new CompileError('sourcemap must be a boolean.', { code: 'INVALID_OPTION', stage: 'input', filename })
+  }
+  const linked = compileStep('bundle', filename, () => bundleModuleSource(source, filename, Boolean(options.sourcemap)))
   return compileProgram(linked.code, {
     filename, format: 'esm', debug: options.debug, runtime,
     exportNames: linked.entryExports,
@@ -49,5 +54,6 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     hostExports: linked.hostExports,
     hostStarExports: linked.hostStarExports,
     moduleInstance: { functionExports: linked.functionExports, varExports: linked.varExports },
+    sourceMap: options.sourcemap ? { inputMap: linked.map } : undefined,
   })
 }

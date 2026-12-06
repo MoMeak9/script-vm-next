@@ -6,7 +6,7 @@ authority-id: method.build-tool-plugins
 
 # 构建工具插件规划 / Build-tool plugin roadmap
 
-本页是**设计与路线图**,跟踪 [issue #48](https://github.com/MoMeak9/script-vm-next/issues/48)。已交付:Phase 1 首个 PR(`@momeak/script-vm-next/vite` 的 `mode: 'entry'`,以及文件 API 返回的 `watchFiles`)和 Phase 0 的字符串级模块 API `compileModule()`;它们的权威用法与适用范围见[项目 README](../README.md#module-source-api-nodejs)。其余插件包、API 与阶段仍为计划状态,实现落地并通过下文验收前,不得宣称已支持对应宿主(Rollup、webpack、esbuild、Rspack、Babel)或逐模块模式。
+本页是**设计与路线图**,跟踪 [issue #48](https://github.com/MoMeak9/script-vm-next/issues/48)。已交付:Phase 1 首个 PR(`@momeak/script-vm-next/vite` 的 `mode: 'entry'`,以及文件 API 返回的 `watchFiles`)、Phase 0 的字符串级模块 API `compileModule()` 与 source map v3;它们的权威用法与适用范围见[项目 README](../README.md#module-source-api-nodejs)。其余插件包、API 与阶段仍为计划状态,实现落地并通过下文验收前,不得宣称已支持对应宿主(Rollup、webpack、esbuild、Rspack、Babel)或逐模块模式。
 
 目标:让 `@momeak/script-vm-next` 以插件形式进入主流构建流(Vite、webpack、Rollup、esbuild、Rspack、Babel),在构建期把选定的 JavaScript 模块虚拟化为字节码 + 运行时产物,而不要求使用方手写编译脚本。
 
@@ -38,7 +38,7 @@ authority-id: method.build-tool-plugins
 
 ## 必须先补的三个基础设施缺口
 
-列为 P0。模型 B 的发布依赖全部三项;模型 A 的首版(单入口、内嵌运行时、暂无 map)不依赖它们先落地,但五个宿主的入口模式统一 `sourcemap` 前须完成第 1 项。
+列为 P0。模型 B 的发布依赖全部三项;模型 A 的首版(单入口、内嵌运行时)不依赖它们先落地,但五个宿主的入口模式统一 `sourcemap` 前须完成第 1 项。
 
 1. **无 Source Map。** `src/compiler/emit.ts` 与 `src/compiler/pack.ts` 全程不产 map,构建工具调试体验无法保证。需在发射阶段记录指令→源码位置,`pack.ts` 串接出 source map v3。
 2. **运行时重复。** `auto` 模式按程序裁剪(见 [运行时按需组装](runtime-assembly.md)),每个产物内嵌一份运行时;多模块虚拟化会把运行时乘以模块数塞进 bundle。需支持:产出一份共享运行时 chunk 由各产物 `import`,或对一批模块计算 opcode 并集生成单份运行时。
@@ -59,7 +59,10 @@ authority-id: method.build-tool-plugins
   - 实现:`bundler.ts` 的 `bundleModuleSource()` 为单个源码模块构造模块图,所有 specifier 原样作为 external,复用 `collectModuleExports()`/`transformModule()`;`export * from` 收集为 `hostStarExports` 由 ESM 包装发出原生 `export *`。模块体放入生成器,VM 返回 `{ namespace, evaluate }`;`pack.ts` 的实例化包装让导出函数声明在实例化期即为可调用的提升函数(首次调用实例化 VM 后重绑定为 VM 函数),`export var` 为 `var`,其余导出保持 TDZ。
   - 验收(`src/__tests__/compile-module.test.ts`,同一模块图分别以原生源码与 `compileModule` 产物运行并比较):缺失命名导出的 `SyntaxError`、`export let`/`var`/默认函数/异步更新、再导出与 `export *` 遮蔽和实时绑定、副作用导入与带 query 的 specifier 顺序、原生先求值与 VM 先求值两种循环、动态 `import()`。关闭导出函数蹦床后循环用例失败。
   - 已知差异:首次调用前被取走的导出函数是转发包装;VM 模块体求值期间原生回调读到其 `let`/`const`/`class`/`var` 导出为 `undefined`;不支持 import attributes、`import.meta`、顶层 `await`;动态 `import()` 在运行时解析,宿主无法静态分析(Phase 2 处理)。
-- **Source map v3**:模块改写保留原文件行列,位置贯穿 IR、字节码指令起点与最终 JS 生成位置;API 暴露 `sourcemap` 并返回 `map`,CLI 提供 `--sourcemap`,插件向宿主传递 map。验收:用 source-map consumer 从最终产物反查入口与依赖中的已知位置;若提供 VM 异常栈定位,另用抛错指令的 PC 验证。
+- **Source map v3(已交付)**:模块改写保留原文件行列,位置贯穿 IR、字节码指令起点与最终 JS 生成位置;API 暴露 `sourcemap` 并返回 `map`,CLI 提供 `--sourcemap`,插件向宿主传递 map。验收:用 source-map consumer 从最终产物反查入口与依赖中的已知位置;若提供 VM 异常栈定位,另用抛错指令的 PC 验证。
+  - 实现:lowering 为每条 IR 指令记录所在语句/表达式的位置(`ir.ts` 的 `loc`),`emit.ts` 产出 `[pc, line, column]` 表(不进入产物);bundler 以 `@babel/generator` 为每个改写后的模块生成 map,`MappedConcat` 按行拼接出整包 map;`sourcemap.ts` 在打包后定位序列化 `bytecode` 数组中每条指令起点的生成列,经整包 map 回到原文件。`compile`/`compileModule`/`compileSource` 的 `sourcemap` 返回 `map`,写文件时附 `<output>.map` 与 `sourceMappingURL`;CLI `--sourcemap`;Vite 插件默认把 map 交给宿主。
+  - 验收(`src/__tests__/sourcemap.test.ts`、`cli.test.ts`、`vite-plugin.test.ts`):用 trace-mapping consumer 从最终产物反查入口与依赖中的已知位置,确认落在 bytecode 数组的指令起点并能原样映射回去,覆盖 ESM 整包、CommonJS 整包、未打包脚本、`compileModule`、`compileSource`、写文件后的相对 sources;Vite `build.sourcemap` 产物的 map 含入口与内联依赖。
+  - 边界:只映射指令起点,解释器与包装代码不映射,调试器不能按原始源码单步;VM 异常栈尚不报告原始位置(未提供 PC 定位)。
 - **共享运行时**:`sharedRuntime: 'import'`,同一构建的模块导入一份解释器,每个模块保留自己的字节码、作用域和导出回调。先验证共享 `full`,再按整批产物 `RuntimeRequirements` 的并集生成 `auto`。验收:普通算术与异步生成器两个模块,检查解释器份数、运行结果和模块状态隔离。
 
 ### Phase 1 后续 — 五个打包器的入口模式(计划)

@@ -4,6 +4,8 @@ import { emitBytecode } from './emit'
 import { findDirectEval, normalizeAst, parseSource } from './frontend'
 import { lowerToIR } from './lowering'
 import { packArtifact } from './pack'
+import { buildProgramSourceMap, type EncodedSourceMap } from './sourcemap'
+import type { SourceMapInput } from '@jridgewell/trace-mapping'
 import { allocateRegisters } from './regalloc'
 import type { CompiledOutput, ModuleFormat, ProgramArtifact, RuntimeMode } from './types'
 
@@ -19,6 +21,17 @@ export interface ProgramCompileOptions {
   hostExports?: ProgramArtifact['hostExports']
   hostStarExports?: ProgramArtifact['hostStarExports']
   moduleInstance?: ProgramArtifact['moduleInstance']
+  /** Produce a source map v3 for the packed program. */
+  sourceMap?: {
+    /** Generated file name recorded in the map. */
+    file?: string
+    /** Map from `source` (for example a bundle) back to the original files. */
+    inputMap?: SourceMapInput | EncodedSourceMap | null
+    /** Original text when `source` is an already parsed AST. */
+    sourceText?: string
+    /** Source name for unbundled positions; defaults to `filename`. */
+    sourceName?: string
+  }
 }
 
 export function resolveRuntimeMode(runtime: unknown, filename?: string): RuntimeMode | undefined {
@@ -64,5 +77,16 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
   if (options.hostStarExports?.length) artifact.hostStarExports = options.hostStarExports
   if (options.moduleInstance) artifact.moduleInstance = options.moduleInstance
   const code = compileStep('pack', filename, () => packArtifact(artifact, options.runtime))
-  return { code, artifact }
+  const output: CompiledOutput = { code, artifact }
+  if (options.sourceMap) {
+    output.map = compileStep('pack', filename, () => buildProgramSourceMap(code, artifact, {
+      file: options.sourceMap.file,
+      filename: options.sourceMap.sourceName ?? filename ?? 'input.js',
+      source: options.sourceMap.sourceText ?? (typeof source === 'string' ? source : ''),
+      inputMap: options.sourceMap.inputMap as SourceMapInput | null | undefined,
+    }))
+  }
+  // The position table is an internal compiler product; the map replaces it.
+  delete artifact.sourcePositions
+  return output
 }

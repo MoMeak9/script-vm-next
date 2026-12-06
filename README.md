@@ -80,7 +80,9 @@ const code = transform('./input.js', { format: 'iife' })
 
 `compile(inputPath, outputPath?, options?)` and `transform(inputPath, options?)` retain their file-based signatures. `transform` returns the generated string; `compile` returns the same `{ code, artifact }` shape as the source API. Omitting `outputPath` writes a sibling `.vm.js`, `.vm.mjs`, or `.vm.cjs` file according to the resolved format; passing `null` suppresses writing.
 
-The file API supports `format: 'auto' | 'iife' | 'esm' | 'cjs'`, `runtime: 'auto' | 'full'` (default `auto`), `bundle` (default `true`), `external: string[]`, and `debug`. Automatic format detection considers filename extensions and module syntax. See the [compatibility matrix](docs/compatibility.md) for the current module-loading and output-format boundaries. The reserved `obfuscate` option is not implemented and is rejected.
+The file API supports `format: 'auto' | 'iife' | 'esm' | 'cjs'`, `runtime: 'auto' | 'full'` (default `auto`), `bundle` (default `true`), `external: string[]`, `debug`, and `sourcemap`. Automatic format detection considers filename extensions and module syntax. See the [compatibility matrix](docs/compatibility.md) for the current module-loading and output-format boundaries. The reserved `obfuscate` option is not implemented and is rejected.
+
+With `sourcemap: true`, the result carries a source map v3 in `map`. The map covers the start of every bytecode instruction in the serialized program: each maps to the original file, line and column of the statement or expression it was compiled from, across the entry and every inlined module. The interpreter and wrapper code are not mapped, so a debugger cannot step through original source. When an output file is written, the map is written beside it as `<output>.map` with sources relative to it, and the output ends with a `sourceMappingURL` comment. `compileSource` and `compileModule` accept the same `sourcemap` option and use `filename` as the source. VM exceptions do not yet report original positions in their stack traces.
 
 The result of `compile` also carries `watchFiles`: the absolute real paths of the entry, every inlined dependency, natively imported `file:` dependencies whose module type was read, and the `package.json` files that decided module format or package resolution. Build tools register these with their watcher. A file whose absence affected resolution (for example, a closer `node_modules` package created later) is not listed.
 
@@ -97,7 +99,7 @@ const { code } = compileModule(
 
 `compileModule(source, options?)` virtualizes one ES module given as text and returns ESM `{ code, artifact }`. It reads no files, runs no resolver, and does not execute the input; `filename` labels diagnostics and need not exist. Every dependency stays a native import with its original specifier (relative paths, aliases and queries included) in source order, including side-effect imports, so a build tool's resolver links it (`externalizeAll`, the only mode). `export * from` and re-exports of imported bindings are linked natively by the host. Local exports are live bindings of the VM module, and missing named imports remain native link-time `SyntaxError`s.
 
-In a cycle between native and virtualized modules, the result follows native ESM instantiation: exported function declarations can be called before the module evaluates (the first call instantiates the VM module), `export var` reads `undefined`, and other exports throw `ReferenceError` while uninitialized. An exported function captured before that first call is a forwarding wrapper rather than the VM function itself. While the VM module body is still evaluating, a native module calling back into it reads its `let`, `const`, `class` and `var` exports as `undefined` until the body completes. Options are `filename`, `runtime: 'auto' | 'full'`, `debug`, and `externalizeAll: true`. Import attributes, `import.meta` and top-level `await` are not supported, and each result embeds its own runtime. This API is the basis of the planned per-module build-tool mode; see the [build-tool plugin roadmap](docs/build-tool-plugins.md).
+In a cycle between native and virtualized modules, the result follows native ESM instantiation: exported function declarations can be called before the module evaluates (the first call instantiates the VM module), `export var` reads `undefined`, and other exports throw `ReferenceError` while uninitialized. An exported function captured before that first call is a forwarding wrapper rather than the VM function itself. While the VM module body is still evaluating, a native module calling back into it reads its `let`, `const`, `class` and `var` exports as `undefined` until the body completes. Options are `filename`, `runtime: 'auto' | 'full'`, `debug`, `sourcemap`, and `externalizeAll: true`. Import attributes, `import.meta` and top-level `await` are not supported, and each result embeds its own runtime. This API is the basis of the planned per-module build-tool mode; see the [build-tool plugin roadmap](docs/build-tool-plugins.md).
 
 ## Vite plugin: protected entries
 
@@ -110,13 +112,13 @@ export default {
 }
 ```
 
-`scriptVmNext({ entries, runtime?, external?, debug? })` takes over each listed disk entry, resolved against the Vite root, when Vite loads it. It calls `compile(entry, null, { format: 'esm', runtime, external, debug })` and hands the returned ESM code to Vite as that module. Nothing is written beside the sources. Each entry is virtualized together with the dependencies the file API inlines, and every path in `watchFiles` is registered with the host watcher: `vite build --watch` rebuilds the entry when an inlined dependency or a relevant `package.json` changes. Within one build process, an entry is recompiled only when the content of one of its `watchFiles` changes. Other modules in the build are not changed.
+`scriptVmNext({ entries, runtime?, external?, debug?, sourcemap? })` takes over each listed disk entry, resolved against the Vite root, when Vite loads it. It calls `compile(entry, null, { format: 'esm', runtime, external, debug, sourcemap })` and hands the returned ESM code to Vite as that module. Nothing is written beside the sources. Each entry is virtualized together with the dependencies the file API inlines, and every path in `watchFiles` is registered with the host watcher: `vite build --watch` rebuilds the entry when an inlined dependency or a relevant `package.json` changes. Within one build process, an entry is recompiled only when the content of one of its `watchFiles` changes. Other modules in the build are not changed.
 
 This first release provides `mode: 'entry'` only, with these boundaries:
 
 - Imports inside a protected entry use the file API's Node resolution, not the host's. Vite `resolve.alias`, virtual modules, and plugins or loaders that transform sources (TypeScript, JSX, CSS imports) do not apply to the entry or its inlined dependencies.
 - CommonJS files, `node:` builtins and `external` specifiers remain native imports that the host resolves and bundles.
-- The generated code has no source map yet; the plugin reports an empty map.
+- The plugin passes the compiler's source map to Vite (option `sourcemap`, default `true`), so `build.sourcemap` output maps bytecode instructions back to the entry and its inlined dependencies.
 - Vite production builds and `vite build --watch` are verified against unprotected builds of the same fixture. Rollup, webpack, esbuild, Rspack and Babel adapters, per-module virtualization and dev-server HMR are planned in the [build-tool plugin roadmap](docs/build-tool-plugins.md) (Simplified Chinese).
 - The plugin depends on [unplugin](https://github.com/unjs/unplugin) and needs Node.js ^20.19 or >=22.12, like Vite 7 and later.
 
@@ -130,7 +132,7 @@ node output.vm.js
 npx @momeak/script-vm-next --help
 ```
 
-The `transform` subcommand is also accepted. Options include `--format auto|iife|esm|cjs`, `--runtime auto|full` (default `auto`), `--no-bundle`, `--external module-a,module-b`, and `--debug`. Compilation failures return a nonzero status with a diagnostic code and a source location when available.
+The `transform` subcommand is also accepted. Options include `--format auto|iife|esm|cjs`, `--runtime auto|full` (default `auto`), `--no-bundle`, `--external module-a,module-b`, `--debug`, and `--sourcemap` (writes `<output>.map`). Compilation failures return a nonzero status with a diagnostic code and a source location when available.
 
 ## Language boundaries
 

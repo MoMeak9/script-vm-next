@@ -21,6 +21,8 @@ export interface CompileSourceOptions {
   runtime?: RuntimeMode
   /** The source API accepts a standalone script and emits an IIFE. */
   format?: 'iife'
+  /** Return a source map v3 in `map`, with `filename` as its source. */
+  sourcemap?: boolean
 }
 
 /** Alias matching the source-first API naming convention. */
@@ -97,5 +99,11 @@ export function compileSource(source: string, options: CompileSourceOptions = {}
   const script = file.program.sourceType === 'module'
     ? compileStep('parse', filename, () => parseSource(source, 'script'))
     : file
-  return compileProgram(script, { filename, format: 'iife', debug: options.debug, runtime })
+  if (options.sourcemap !== undefined && typeof options.sourcemap !== 'boolean') {
+    throw new CompileError('sourcemap must be a boolean.', { code: 'INVALID_OPTION', stage: 'input', filename })
+  }
+  return compileProgram(script, {
+    filename, format: 'iife', debug: options.debug, runtime,
+    sourceMap: options.sourcemap ? { sourceText: source } : undefined,
+  })
 }
