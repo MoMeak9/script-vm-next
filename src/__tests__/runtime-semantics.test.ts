@@ -387,6 +387,14 @@ describe('host global lexical bindings', () => {
     expect(observe(source, true)).toEqual(observe(source, false))
   })
 
+  it('assigns sloppy globals named arguments, eval or yield without consulting host lexical bindings', () => {
+    const source = `
+      arguments = 1; yield = 2; let = 3;
+      globalThis.__result = [globalThis.arguments, globalThis.yield, globalThis.let, typeof hostLet];
+    `
+    expect(observe(source, true)).toEqual(observe(source, false))
+  })
+
   it('keeps global-object resolution when the host forbids dynamic evaluation', () => {
     const options = { codeGeneration: { strings: false } }
     expect(observe('globalThis.__result = [typeof hostConst, typeof Math];', true, options)).toEqual(['undefined', 'object'])
