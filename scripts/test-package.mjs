@@ -174,6 +174,19 @@ try {
     const { scriptVmNext, default: defaultPlugin } = require('@momeak/script-vm-next/vite');
     ${pluginAssertions}
   `)
+  await writeFile(path.join(consumer, 'compile-module.mjs'), `
+    import assert from 'node:assert/strict';
+    import { writeFileSync } from 'node:fs';
+    import { compileModule } from '@momeak/script-vm-next';
+    writeFileSync('module-dep.mjs', 'export let n = 1; export function inc() { n++; }');
+    writeFileSync('module-output.mjs', compileModule(
+      "export * from './module-dep.mjs'; export const own = 'own';", { filename: 'virtual/missing.mjs' }).code);
+    const module = await import('./module-output.mjs');
+    assert.equal(module.own, 'own');
+    module.inc();
+    assert.equal(module.n, 2);
+  `)
+  await run(process.execPath, ['compile-module.mjs'])
   await run(process.execPath, ['vite-plugin.mjs'])
   await run(process.execPath, ['vite-plugin.cjs'])
 

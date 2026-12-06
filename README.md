@@ -84,6 +84,21 @@ The file API supports `format: 'auto' | 'iife' | 'esm' | 'cjs'`, `runtime: 'auto
 
 The result of `compile` also carries `watchFiles`: the absolute real paths of the entry, every inlined dependency, natively imported `file:` dependencies whose module type was read, and the `package.json` files that decided module format or package resolution. Build tools register these with their watcher. A file whose absence affected resolution (for example, a closer `node_modules` package created later) is not listed.
 
+## Module source API: Node.js
+
+```ts
+import { compileModule } from '@momeak/script-vm-next'
+
+const { code } = compileModule(
+  "import { rate } from './rate.js'\nexport let total = 0\nexport function add(n) { total += n * rate }",
+  { filename: 'src/cart.js' },
+)
+```
+
+`compileModule(source, options?)` virtualizes one ES module given as text and returns ESM `{ code, artifact }`. It reads no files, runs no resolver, and does not execute the input; `filename` labels diagnostics and need not exist. Every dependency stays a native import with its original specifier (relative paths, aliases and queries included) in source order, including side-effect imports, so a build tool's resolver links it (`externalizeAll`, the only mode). `export * from` and re-exports of imported bindings are linked natively by the host. Local exports are live bindings of the VM module, and missing named imports remain native link-time `SyntaxError`s.
+
+In a cycle between native and virtualized modules, the result follows native ESM instantiation: exported function declarations can be called before the module evaluates (the first call instantiates the VM module), `export var` reads `undefined`, and other exports throw `ReferenceError` while uninitialized. An exported function captured before that first call is a forwarding wrapper rather than the VM function itself. While the VM module body is still evaluating, a native module calling back into it reads its `let`, `const`, `class` and `var` exports as `undefined` until the body completes. Options are `filename`, `runtime: 'auto' | 'full'`, `debug`, and `externalizeAll: true`. Import attributes, `import.meta` and top-level `await` are not supported, and each result embeds its own runtime. This API is the basis of the planned per-module build-tool mode; see the [build-tool plugin roadmap](docs/build-tool-plugins.md).
+
 ## Vite plugin: protected entries
 
 ```js

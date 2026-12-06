@@ -22,6 +22,48 @@ function wrapAsESM(invocation: string, exportNames: string[]): string {
   return lines.join('\n')
 }
 
+/**
+ * ESM wrapper for the module instance protocol. Native ESM initializes function
+ * declarations (and `var` as undefined) during instantiation, before any module
+ * in a cycle evaluates. Exported functions start as hoisted trampolines that
+ * instantiate the VM on first use and are then rebound to the VM functions;
+ * lexical exports stay in their temporal dead zone until evaluation.
+ */
+function wrapAsInstanceESM(
+  invocation: string, exportNames: string[], instance: NonNullable<ProgramArtifact['moduleInstance']>,
+): string {
+  const names = [...new Set(exportNames)]
+  const functions = new Set(instance.functionExports)
+  const vars = new Set(instance.varExports)
+  const binding = (index: number) => `__vm_export_${index}`
+  const read = (name: string) => `__vm_result[${JSON.stringify(name)}]`
+  const lines = ['var __vm_result, __vm_instance, __vm_evaluated;']
+  lines.push('function __vm_instantiate() {', '  if (__vm_instance) return;')
+  lines.push(`  __vm_instance = ${invocation};`, '  __vm_result = __vm_instance.namespace;')
+  for (const [index, name] of names.entries()) {
+    if (functions.has(name)) lines.push(`  ${binding(index)} = ${read(name)};`)
+  }
+  lines.push('}')
+  lines.push('function __vm_sync(value) {', '  if (__vm_evaluated) {')
+  for (const [index, name] of names.entries()) lines.push(`    ${binding(index)} = ${read(name)};`)
+  lines.push('  }', '  return value;', '}')
+  for (const [index, name] of names.entries()) {
+    if (functions.has(name)) {
+      // Only reachable before instantiation; afterwards the binding holds the
+      // VM function itself, so identity matches after the first call.
+      lines.push(`function ${binding(index)}() {`, '  __vm_instantiate();',
+        `  return new.target ? Reflect.construct(${binding(index)}, arguments, new.target) : Reflect.apply(${binding(index)}, this, arguments);`, '}')
+    } else {
+      lines.push(`${vars.has(name) ? 'var' : 'let'} ${binding(index)};`)
+    }
+  }
+  lines.push('__vm_instantiate();', '__vm_instance.evaluate();', '__vm_evaluated = true;', '__vm_sync();')
+  for (const [index, name] of names.entries()) {
+    lines.push(`export { ${binding(index)} as ${JSON.stringify(name)} };`)
+  }
+  return lines.join('\n')
+}
+
 function wrapAsCJS(invocation: string, exportNames: string[]): string {
   const lines = [`var __vm_result = ${invocation};`]
   if (exportNames.length === 1 && exportNames[0] === 'default') {
@@ -116,7 +158,12 @@ return __scriptvmRun(${metadata}, __vm_scope);
     const forwards = hostExports.map(({ exported, source, imported, namespace }) => namespace
       ? `export * as ${JSON.stringify(exported)} from ${JSON.stringify(source)};`
       : `export { ${JSON.stringify(imported)} as ${JSON.stringify(exported)} } from ${JSON.stringify(source)};`)
-    return [...imports, ...forwards, wrapAsESM(invocation, artifact.exportNames.filter(name => !delegated.has(name)))].join('\n')
+    const stars = (artifact.hostStarExports ?? []).map(source => `export * from ${JSON.stringify(source)};`)
+    const local = artifact.exportNames.filter(name => !delegated.has(name))
+    const body = artifact.moduleInstance
+      ? wrapAsInstanceESM(invocation, local, artifact.moduleInstance)
+      : wrapAsESM(invocation, local)
+    return [...imports, ...forwards, ...stars, body].join('\n')
   }
   if (artifact.format === 'cjs') {
     return wrapAsCJS(invocation, artifact.exportNames)

@@ -1,7 +1,9 @@
 import compile, { resolveFormat } from './compiler'
 import type { CompileOptions } from './compiler/types'
+import { compileModule, type CompileModuleOptions } from './compiler/module-api'
 
-export { compile, resolveFormat }
+export { compile, resolveFormat, compileModule }
+export type { CompileModuleOptions }
 export { VERSION } from './version'
 export { compileSource, CompileError } from './core'
 export type { CompileOptions }

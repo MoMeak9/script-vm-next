@@ -135,8 +135,8 @@
     },
     {
       "id": "rule.build-tool-plugins-design-status",
-      "statement": "Only the Vite entry mode (`@momeak/script-vm-next/vite`, `mode: 'entry'`) and the file API's `watchFiles` are delivered, documented in the README; every other host adapter, per-module mode and Phase 0 API on the build-tool plugin page is planned, and no support for it may be claimed until its minimal example and automated acceptance pass.",
-      "traces": ["docs/build-tool-plugins.md", "README.md", "src/__tests__/vite-plugin.test.ts"]
+      "statement": "Only the Vite entry mode (`@momeak/script-vm-next/vite`, `mode: 'entry'`), the file API's `watchFiles` and the module source API `compileModule()` are delivered, documented in the README; every other host adapter, per-module mode and Phase 0 API on the build-tool plugin page is planned, and no support for it may be claimed until its minimal example and automated acceptance pass.",
+      "traces": ["docs/build-tool-plugins.md", "README.md", "src/__tests__/vite-plugin.test.ts", "src/__tests__/compile-module.test.ts"]
     }
   ],
   "pages": [

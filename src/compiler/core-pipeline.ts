@@ -17,6 +17,8 @@ export interface ProgramCompileOptions {
   notifyIdentifier?: string
   hostImports?: ProgramArtifact['hostImports']
   hostExports?: ProgramArtifact['hostExports']
+  hostStarExports?: ProgramArtifact['hostStarExports']
+  moduleInstance?: ProgramArtifact['moduleInstance']
 }
 
 export function resolveRuntimeMode(runtime: unknown, filename?: string): RuntimeMode | undefined {
@@ -59,6 +61,8 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
   if (options.notifyIdentifier) artifact.notifyIdentifier = options.notifyIdentifier
   if (options.hostImports?.length) artifact.hostImports = options.hostImports
   if (options.hostExports?.length) artifact.hostExports = options.hostExports
+  if (options.hostStarExports?.length) artifact.hostStarExports = options.hostStarExports
+  if (options.moduleInstance) artifact.moduleInstance = options.moduleInstance
   const code = compileStep('pack', filename, () => packArtifact(artifact, options.runtime))
   return { code, artifact }
 }
