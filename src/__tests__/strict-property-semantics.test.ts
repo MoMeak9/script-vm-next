@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { compileProgram } from '../compiler/core-pipeline'
 import { parseSource } from '../compiler/frontend'
 import { expectEquivalent } from './differential'
+import { runNodeProgram } from './helpers'
 
 describe('property mutation strictness', () => {
   for (const strict of [false, true]) {
@@ -100,10 +100,7 @@ describe('property mutation strictness', () => {
           })();
         `
         const code = compileProgram(parseSource(source, 'script'), { format }).code
-        const output = execFileSync(process.execPath, [
-          '--input-type=' + (format === 'esm' ? 'module' : 'commonjs'), '-e',
-          code + '\nPromise.resolve(globalThis.__result).then(result => console.log(JSON.stringify(result)));',
-        ], { encoding: 'utf8', timeout: 5000 })
+        const output = runNodeProgram(code + '\nPromise.resolve(globalThis.__result).then(result => console.log(JSON.stringify(result)));', format)
         expect(JSON.parse(output)).toEqual(['TypeError', 1])
       })
     }
