@@ -1,6 +1,6 @@
 # script-vm-next
 
-> A register-based JavaScript virtualization compiler with a browser playground. It compiles a tested subset of JavaScript into bytecode and a self-contained JavaScript interpreter. Full ES2015/ES6 conformance and general production readiness are not claimed.
+> A register-based JavaScript virtualization compiler with a browser playground. It compiles JavaScript into bytecode and a self-contained JavaScript interpreter. ES2015/ES6 language support is verified by a gated Test262 baseline (10,854 ES2015 language test files in both runtime modes); direct eval, proper tail calls and host-provided built-ins are out of scope. General production readiness is not claimed.
 
 ## Project and demonstration
 
@@ -12,10 +12,10 @@
 ## Technical documentation
 
 - [Documentation index](https://github.com/MoMeak9/script-vm-next/blob/main/docs/README.md): Available documents and their languages.
-- [Compatibility matrix](https://github.com/MoMeak9/script-vm-next/blob/main/docs/compatibility.md): Tested language behavior, known gaps, and module boundaries. Parser support does not establish runtime conformance.
+- [Compatibility matrix](https://github.com/MoMeak9/script-vm-next/blob/main/docs/compatibility.md): Verified ES2015 scope, documented differences from native engines, later-edition coverage, and module boundaries.
 - [Compile-time runtime assembly](https://github.com/MoMeak9/script-vm-next/blob/main/docs/runtime-assembly.md): The default runtime: 'auto' includes the instructions and helper dependencies needed by all compiled functions. runtime: 'full' retains the complete interpreter for comparison; it does not add unsupported syntax.
 - [Playground guide](https://github.com/MoMeak9/script-vm-next/blob/main/docs/playground.md): Local browser compilation, execution isolation, limits, and GitHub Pages deployment.
-- [Test262 baseline](https://github.com/MoMeak9/script-vm-next/blob/main/docs/test262.md): Pinned test selection, execution modes, and the limits of the coverage claim.
+- [Test262 baseline](https://github.com/MoMeak9/script-vm-next/blob/main/docs/test262.md): The gated ES2015 language subset, the non-gating coverage and module audits, exclusions, and execution modes.
 
 ## Boundaries
 
