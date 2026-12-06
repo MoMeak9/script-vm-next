@@ -175,6 +175,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       case '@script-vm/intrinsic/WithTypeof': return withTypeof;
       case '@script-vm/intrinsic/WithUpdate': return withUpdate;
       case '@script-vm/intrinsic/WithCallee': return withCallee;
+      case '@script-vm/intrinsic/WithCalleeOf': return withCalleeOf;
       case '@script-vm/intrinsic/WithInvoke': return withInvoke;
       case '@script-vm/intrinsic/WithDelete': return withDelete;
       case '@script-vm/intrinsic/ToString': return toTemplateString;

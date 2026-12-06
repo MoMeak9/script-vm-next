@@ -187,6 +187,12 @@ describe('runtime assembly structure and output size', () => {
     expect(compileSource(source, { runtime: 'full' }).code).toMatch(notCase)
   })
 
+  it('includes the with object environment helpers only for programs that use with', () => {
+    const helpers = /\bwith(Object|Reference|Read|Put|Get|Typeof|Update|Callee|CalleeOf|Invoke|Delete)\b/
+    expect(compileSource('var value = 1; globalThis.__result = value;', { runtime: 'auto' }).code).not.toMatch(helpers)
+    expect(compileSource('var value; with ({ value: 1 }) { globalThis.__result = value; }', { runtime: 'auto' }).code).toMatch(helpers)
+  })
+
   it('keeps the complete runtime when full is explicitly requested', () => {
     const { code } = compileSource(source, { runtime: 'full' })
     for (const name of ['executeSync', 'executeAsync', 'executeGenerator', 'executeAsyncGenerator', 'createArguments', 'iteratorStart', 'getTemplateObject']) {
