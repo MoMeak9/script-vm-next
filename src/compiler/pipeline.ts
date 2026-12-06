@@ -4,6 +4,7 @@ import { bundle, detectModuleFormat, hasCJSSyntax, hasModuleSyntax } from './bun
 import { compileProgram, resolveRuntimeMode } from './core-pipeline'
 import { resolutionManifests } from './module-resolution'
 import { CompileError, compileStep } from './diagnostics'
+import type { BundleResult } from './bundler'
 import type { CompiledOutput, CompileOptions, ModuleFormat, ProgramArtifact } from './types'
 
 function defaultOutputPath(inputPath: string, format: ModuleFormat): string {
@@ -53,6 +54,7 @@ export default function compile(
   let hostImports: ProgramArtifact['hostImports']
   let hostExports: ProgramArtifact['hostExports']
   const shouldBundle = options.bundle !== false
+  let inputMap: BundleResult['map']
 
   if (shouldBundle && (
     format === 'esm' && hasModuleSyntax(sourceCode) ||
@@ -62,6 +64,7 @@ export default function compile(
       external: options.external,
       basePath: options.basePath,
       sourceType: format === 'esm' ? 'module' : 'script',
+      sourceMap: Boolean(options.sourcemap),
     }))
     codeToCompile = bundled.code
     exportNames = bundled.entryExports
@@ -70,19 +73,30 @@ export default function compile(
     hostImports = bundled.hostImports
     hostExports = bundled.hostExports
     for (const input of bundled.inputs) watchFiles.add(input)
+    inputMap = bundled.map
   }
 
   const output = compileProgram(codeToCompile, {
     filename: sourceFile, format, debug: options.debug, runtime,
     exportNames, exportsIdentifier, notifyIdentifier, hostImports, hostExports,
+    // Without bundling, positions refer to the entry file itself.
+    sourceMap: options.sourcemap ? { inputMap, sourceText: sourceCode, sourceName: path.resolve(sourceFile) } : undefined,
   })
 
   output.watchFiles = [...watchFiles]
 
-  if (typeof outputFile === 'string') {
-    compileStep('write', outputFile, () => fs.writeFileSync(outputFile, output.code))
-  } else if (outputFile === undefined) {
-    const target = defaultOutputPath(sourceFile, format)
+  const target = typeof outputFile === 'string' ? outputFile
+    : outputFile === undefined ? defaultOutputPath(sourceFile, format) : null
+  if (target !== null) {
+    if (output.map) {
+      // Written maps use sources relative to the map, beside the output.
+      const directory = path.dirname(path.resolve(target))
+      output.map.file = path.basename(target)
+      output.map.sources = output.map.sources.map(source => source === null ? null
+        : path.relative(directory, source).split(path.sep).join('/'))
+      output.code += `\n//# sourceMappingURL=${encodeURIComponent(path.basename(target))}.map\n`
+      compileStep('write', `${target}.map`, () => fs.writeFileSync(`${target}.map`, JSON.stringify(output.map)))
+    }
     compileStep('write', target, () => fs.writeFileSync(target, output.code))
   }
 

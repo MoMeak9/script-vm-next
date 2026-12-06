@@ -20,6 +20,12 @@ importers:
       '@babel/types':
         specifier: ^7.25.6
         version: 7.29.0
+      '@jridgewell/gen-mapping':
+        specifier: ^0.3.13
+        version: 0.3.13
+      '@jridgewell/trace-mapping':
+        specifier: ^0.3.31
+        version: 0.3.31
       commander:
         specifier: ^13.1.0
         version: 13.1.0

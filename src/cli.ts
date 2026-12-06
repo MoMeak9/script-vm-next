@@ -18,6 +18,7 @@ interface CliOptions {
   external?: string
   debug?: boolean
   runtime?: string
+  sourcemap?: boolean
 }
 
 function runCompile(input: string, options: CliOptions) {
@@ -30,6 +31,7 @@ function runCompile(input: string, options: CliOptions) {
       external: options.external?.split(',').map(item => item.trim()).filter(Boolean),
       debug: Boolean(options.debug),
       runtime: options.runtime as RuntimeMode,
+      sourcemap: Boolean(options.sourcemap),
     })
   } catch (error) {
     if (error instanceof CompileError) {
@@ -53,6 +55,7 @@ const registerCommand = (command: Command) =>
     .option('--external <modules>', 'Comma-separated external module names')
     .option('--debug', 'Emit debug information')
     .option('--runtime <mode>', 'Interpreter assembly (auto|full)', 'auto')
+    .option('--sourcemap', 'Write a source map v3 beside the output (<output>.map)')
     .action(runCompile)
 
 registerCommand(program)

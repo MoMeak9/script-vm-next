@@ -18,6 +18,14 @@ import * as types from '@babel/types'
 import generator from '@babel/generator'
 import type { ProgramArtifact } from './types'
 import { resolutionManifests, resolveStaticImports, type ResolvedImport } from './module-resolution'
+import { MappedConcat, type MappedCode } from './sourcemap'
+
+/** Generate rewritten module code, with a map to `sourceFileName` if given. */
+function generate(ast: types.File, source: string, sourceFileName?: string): MappedCode {
+  if (!sourceFileName) return { code: generator(ast).code }
+  const result = generator(ast, { sourceMaps: true, sourceFileName }, source)
+  return { code: result.code, map: result.map as MappedCode['map'] }
+}
 
 export interface BundleOptions {
   /** Extra module names to treat as external (not inlined) */
@@ -26,6 +34,8 @@ export interface BundleOptions {
   basePath?: string
   /** Source type hint: 'module' for ESM, 'script' for CJS. Auto-detected if omitted. */
   sourceType?: 'module' | 'script'
+  /** Return a map from the bundled code back to each module file. */
+  sourceMap?: boolean
 }
 
 interface ModuleInfo {
@@ -353,8 +363,10 @@ function transformModule(
   exportsIdentifier: string,
   instantiateBeforeEvaluation = false,
   modules: Map<string, ModuleInfo>,
-  hostImports: Map<string, { index: number; names: Set<string> }>
-): { code: string; exportNames: string[] } {
+  hostImports: Map<string, { index: number; names: Set<string> }>,
+  /** Original file name for a source map of the rewritten module, if wanted. */
+  sourceFileName?: string
+): { code: string; exportNames: string[]; map?: MappedCode['map'] } {
   const ast = parseModule(source)
   let program: import('@babel/traverse').NodePath<types.Program>
   traverse(ast, { Program(p) { program = p; p.stop() } })
@@ -601,7 +613,7 @@ function transformModule(
   } else {
     ast.program.body.unshift(...prelude, ...getters)
   }
-  return { code: generator(ast).code, exportNames: [...exports.keys()] }
+  return { ...generate(ast, source, sourceFileName), exportNames: [...exports.keys()] }
 }
 
 // ────────────────────────────────────────────────
@@ -686,8 +698,9 @@ function transformCJSModule(
   moduleId: string,
   entryId: string,
   externals: Set<string>,
-  entryDir: string
-): { code: string; exportNames: string[] } {
+  entryDir: string,
+  sourceFileName?: string
+): { code: string; exportNames: string[]; map?: MappedCode['map'] } {
   const ast = parser.parse(source, {
     sourceType: 'script',
     plugins: [
@@ -881,7 +894,7 @@ function transformCJSModule(
   // Deduplicate export names
   const uniqueExports = [...new Set(exportNames)]
 
-  return { code: generator(ast).code, exportNames: uniqueExports }
+  return { ...generate(ast, source, sourceFileName), exportNames: uniqueExports }
 }
 
 // ────────────────────────────────────────────────
@@ -902,6 +915,8 @@ export interface BundleResult {
   exportsIdentifier?: string
   /** Absolute paths of every file and package manifest the bundle read. */
   inputs: string[]
+  /** Map from `code` back to the module files, when requested. */
+  map?: ReturnType<MappedConcat['toMap']>
 }
 
 /**
@@ -942,9 +957,11 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const registryIdentifier = isCJS ? '__m' : uniqueName('__m')
   const exportsIdentifier = isCJS ? '__exports' : uniqueName('__exports')
   const hostImports = new Map(nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]))
-  const transform = (source: string, id: string, entry: string, external: Set<string>, dir: string) =>
-    isCJS ? transformCJSModule(source, id, entry, external, dir)
-      : transformModule(source, id, entry, external, dir, moduleExports!.get(id)!, notifyIdentifier, registryIdentifier, exportsIdentifier, cyclic, modules, hostImports)
+  const transform = (source: string, id: string, entry: string, external: Set<string>, dir: string, file: string) => {
+    const sourceFileName = options.sourceMap ? file : undefined
+    return isCJS ? transformCJSModule(source, id, entry, external, dir, sourceFileName)
+      : transformModule(source, id, entry, external, dir, moduleExports!.get(id)!, notifyIdentifier, registryIdentifier, exportsIdentifier, cyclic, modules, hostImports, sourceFileName)
+  }
   const notifyMetadata = () => isCJS ? { inputs } : {
     inputs,
     notifyIdentifier,
@@ -961,69 +978,80 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const namespaceInit = isCJS ? '{}' : `${hostObject}.create(null)`
   const namespaceResult = isCJS ? exportsIdentifier : `${notifyIdentifier}.namespace(${exportsIdentifier})`
 
+  // Module bodies start on their own lines so their maps compose by line.
+  const out = new MappedConcat()
+  const line = (text: string) => out.add(`${text}\n`)
+  const body = (piece: MappedCode) => { out.addMapped(piece); out.add('\n') }
+  const result = (entryExports: string[]): BundleResult => ({
+    code: out.toString(), entryExports, ...notifyMetadata(),
+    ...(options.sourceMap ? { map: out.toMap() } : {}),
+  })
+
   if (!isCJS && cyclic) {
     const instancesIdentifier = uniqueName('__moduleInstances')
-    const parts = [`"use strict";`, `var ${registryIdentifier} = ${namespaceInit};`, `var ${instancesIdentifier} = ${namespaceInit};`]
+    line('"use strict";')
+    line(`var ${registryIdentifier} = ${namespaceInit};`)
+    line(`var ${instancesIdentifier} = ${namespaceInit};`)
     for (const id of sortedIds) {
       const mod = modules.get(id)!
-      const { code } = transform(mod.source, id, entryId, externals, entryDir)
-      parts.push(`${instancesIdentifier}[${JSON.stringify(id)}] = (function*() {
-        var ${exportsIdentifier} = ${namespaceInit};
-        ${code}
-      })();`)
+      line(`${instancesIdentifier}[${JSON.stringify(id)}] = (function*() {`)
+      line(`  var ${exportsIdentifier} = ${namespaceInit};`)
+      body(transform(mod.source, id, entryId, externals, entryDir, mod.absPath))
+      line('})();')
     }
     for (const id of sortedIds) {
       // The yield returns the namespace before any module body is evaluated.
       // Seal it only after getters have been installed by instantiation.
-      parts.push(`(function() {
+      line(`(function() {
         var ${exportsIdentifier} = ${instancesIdentifier}[${JSON.stringify(id)}].next().value;
         ${registryIdentifier}[${JSON.stringify(id)}] = ${namespaceResult};
       })();`)
     }
-    for (const id of sortedIds) parts.push(`${instancesIdentifier}[${JSON.stringify(id)}].next();`)
-    parts.push(`var ${exportsIdentifier} = ${registryIdentifier}[${JSON.stringify(entryId)}];`)
-    return { code: parts.join('\n'), entryExports: [...moduleExports!.get(entryId)!.keys()], ...notifyMetadata() }
+    for (const id of sortedIds) line(`${instancesIdentifier}[${JSON.stringify(id)}].next();`)
+    line(`var ${exportsIdentifier} = ${registryIdentifier}[${JSON.stringify(entryId)}];`)
+    return result([...moduleExports!.get(entryId)!.keys()])
   }
 
   // If only one module (no imports), just transform in-place
   if (sortedIds.length === 1) {
     const mod = modules.get(sortedIds[0])!
-    const { code, exportNames } = transform(mod.source, mod.id, entryId, externals, entryDir)
+    const transformed = transform(mod.source, mod.id, entryId, externals, entryDir, mod.absPath)
     // Wrap with __exports for consistency
-    const wrapped = `${isCJS ? '' : '"use strict";\n'}var ${exportsIdentifier} = ${namespaceInit};\n${code}\n${exportsIdentifier} = ${namespaceResult};\n`
-    return { code: wrapped, entryExports: exportNames, ...notifyMetadata() }
+    if (!isCJS) line('"use strict";')
+    line(`var ${exportsIdentifier} = ${namespaceInit};`)
+    body(transformed)
+    line(`${exportsIdentifier} = ${namespaceResult};`)
+    return result(transformed.exportNames)
   }
 
   // Build the bundled code
-  const parts: string[] = isCJS ? [] : ['"use strict";']
-  parts.push(`var ${registryIdentifier} = ${namespaceInit};`)
+  if (!isCJS) line('"use strict";')
+  line(`var ${registryIdentifier} = ${namespaceInit};`)
 
   let entryExports: string[] = []
 
   for (const id of sortedIds) {
     const mod = modules.get(id)!
     const isEntry = id === entryId
-    const { code, exportNames } = transform(mod.source, id, entryId, externals, entryDir)
+    const transformed = transform(mod.source, id, entryId, externals, entryDir, mod.absPath)
 
     if (isEntry) {
-      entryExports = exportNames
+      entryExports = transformed.exportNames
       // Entry module: inject __exports var, then inline code
-      parts.push(`var ${exportsIdentifier} = ${namespaceInit};`)
-      parts.push(code)
-      parts.push(`${exportsIdentifier} = ${namespaceResult};`)
+      line(`var ${exportsIdentifier} = ${namespaceInit};`)
+      body(transformed)
+      line(`${exportsIdentifier} = ${namespaceResult};`)
     } else {
       // Dependency module: wrap in IIFE, store in __m registry
-      parts.push(
-        `${registryIdentifier}[${JSON.stringify(id)}] = (function() {\n` +
-        `  var ${exportsIdentifier} = ${namespaceInit};\n` +
-        `  ${code}\n` +
-        `  return ${namespaceResult};\n` +
-        `})();`
-      )
+      line(`${registryIdentifier}[${JSON.stringify(id)}] = (function() {`)
+      line(`  var ${exportsIdentifier} = ${namespaceInit};`)
+      body(transformed)
+      line(`  return ${namespaceResult};`)
+      line('})();')
     }
   }
 
-  return { code: parts.join('\n'), entryExports, ...notifyMetadata() }
+  return result(entryExports)
 }
 
 export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
@@ -1041,7 +1069,7 @@ export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
  * host wrapper can instantiate it (hoisted functions, export getters) before
  * evaluating it, which native/VM cycles need.
  */
-export function bundleModuleSource(source: string, filename: string): ModuleSourceBundle {
+export function bundleModuleSource(source: string, filename: string, sourceMap = false): ModuleSourceBundle {
   const absEntry = path.resolve(filename)
   const entryDir = path.dirname(absEntry)
   const entryId = path.relative(entryDir, absEntry)
@@ -1089,24 +1117,28 @@ export function bundleModuleSource(source: string, filename: string): ModuleSour
   const exportsIdentifier = uniqueName('__exports')
   const instanceIdentifier = uniqueName('__moduleInstance')
   const hostImports = new Map(nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]))
-  const { code } = transformModule(source, entryId, entryId, new Set(), entryDir, exports, notifyIdentifier,
-    registryIdentifier, exportsIdentifier, true, modules, hostImports)
+  const transformed = transformModule(source, entryId, entryId, new Set(), entryDir, exports, notifyIdentifier,
+    registryIdentifier, exportsIdentifier, true, modules, hostImports, sourceMap ? filename : undefined)
   const namespaceInit = `${notifyIdentifier}.Object.create(null)`
   // The VM returns an instance record: the live namespace after
   // instantiation, and a function that evaluates the module body once.
-  const program_ = [
+  const out = new MappedConcat()
+  out.add([
     '"use strict";',
     `var ${instanceIdentifier} = (function*() {`,
-    `  var ${exportsIdentifier} = ${namespaceInit};`,
-    code,
-    '})();',
+    `  var ${exportsIdentifier} = ${namespaceInit};`, '',
+  ].join('\n'))
+  out.addMapped(transformed)
+  out.add([
+    '', '})();',
     `var ${exportsIdentifier} = {`,
     `  namespace: ${notifyIdentifier}.namespace(${instanceIdentifier}.next().value),`,
     `  evaluate: function() { ${instanceIdentifier}.next(); }`,
     '};',
-  ].join('\n')
+  ].join('\n'))
   return {
-    code: program_,
+    code: out.toString(),
+    ...(sourceMap ? { map: out.toMap() } : {}),
     entryExports: [...exports.keys()],
     notifyIdentifier,
     exportsIdentifier,
