@@ -266,3 +266,69 @@ describe('ESM live bindings compared with native modules', () => {
     }, mod => mod.value)).toEqual(1)
   })
 })
+
+describe('ES2015 module semantics from the Test262 module audit', () => {
+  it('names anonymous default exports "default"', async () => {
+    const names = (source: string) => compareModules({
+      'entry.mjs': `import value from './dep.mjs'; export const name = value.name; export const descriptor = Object.getOwnPropertyDescriptor(value, 'name');`,
+      'dep.mjs': source,
+    }, module => [module.name, module.descriptor])
+    for (const source of ['export default function () {}', 'export default function* () {}', 'export default class {}',
+      'export default (function () {});', 'export default () => 1;', 'export default class { static tag() {} }', 'export default function named() {}']) {
+      await names(source)
+    }
+  })
+
+  it('names a hoisted anonymous default function before cyclic importers run', async () => {
+    await compareModules({
+      'entry.mjs': "import { name } from './cycle.mjs'; export { name }; export default function () {}",
+      'cycle.mjs': "import f from './entry.mjs'; export const name = f.name;",
+    }, module => module.name)
+  })
+
+  it('throws TypeError only when a write to an imported binding executes', async () => {
+    expect(await compareModules({
+      'entry.mjs': `
+        import { value } from './dep.mjs';
+        import * as ns from './dep.mjs';
+        const attempt = write => { try { write(); return 'no error'; } catch (error) { return error.constructor.name; } };
+        export const results = [
+          attempt(() => { value = 2; }), attempt(() => { value += 1; }), attempt(() => { value++; }),
+          attempt(() => { [value] = [3]; }), attempt(() => { ({ value } = { value: 4 }); }), attempt(() => { ({ value: value } = { value: 4 }); }),
+          attempt(() => { ({ value = 5 } = {}); }), attempt(() => { for ({ value } of [{ value: 6 }]); }), attempt(() => { ns = null; }), value, typeof ns,
+        ];
+        if (false) value = 0;
+      `,
+      'dep.mjs': 'export let value = 1;',
+    }, module => module.results)).toEqual(['TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 'TypeError', 1, 'object'])
+  })
+
+  it('implements module namespace exotic object internal methods', async () => {
+    await compareModules({
+      'entry.mjs': `
+        import * as ns from './dep.mjs';
+        const attempt = action => { try { return action(); } catch (error) { return error.constructor.name; } };
+        export const results = [
+          Object.prototype.toString.call(ns), ns[Symbol.toStringTag], Reflect.ownKeys(ns).map(String),
+          Object.getOwnPropertyDescriptor(ns, 'a'), Object.getOwnPropertyDescriptor(ns, Symbol.toStringTag),
+          Reflect.set(ns, 'a', 5), Reflect.deleteProperty(ns, 'a'), Reflect.deleteProperty(ns, 'missing'),
+          Reflect.defineProperty(ns, 'a', { value: 1 }), Reflect.defineProperty(ns, 'a', { value: 2 }),
+          Reflect.defineProperty(ns, 'a', { enumerable: false }), Object.isExtensible(ns), Object.getPrototypeOf(ns),
+          attempt(() => { 'use strict'; ns.a = 3; }), attempt(() => { delete ns.a; }), 'a' in ns, 'zz' in ns,
+        ];
+      `,
+      'dep.mjs': "export const a = 1, b = 2; export { a as '$', b as 'π', a as Z };",
+    }, module => module.results)
+  })
+
+  it('reports uninitialized bindings through the namespace as ReferenceError', async () => {
+    await compareModules({
+      'entry.mjs': `
+        import * as self from './entry.mjs';
+        const attempt = action => { try { return action(); } catch (error) { return error.constructor.name; } };
+        export const early = [attempt(() => self.later), attempt(() => Object.keys(self)), attempt(() => Object.prototype.hasOwnProperty.call(self, 'later')), 'later' in self];
+        export let later = 1;
+      `,
+    }, module => module.early)
+  })
+})

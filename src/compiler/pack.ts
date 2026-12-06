@@ -43,6 +43,44 @@ export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode
 __vm_bridge.Object = Object;
 __vm_bridge.Proxy = Proxy;
 __vm_bridge.TypeError = TypeError;
+// Module namespace exotic objects (ECMA-262): sorted export names plus
+// @@toStringTag, non-configurable writable data properties that read the live
+// bindings (TDZ included), no writes, no deletion of exports. The target holds
+// matching properties so the Proxy invariants accept these descriptors.
+__vm_bridge.namespace = (function(Object, Proxy, Reflect, toStringTag) {
+  var hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+  return function(bindings) {
+    var names = Object.keys(bindings).sort();
+    var target = Object.create(null);
+    for (var i = 0; i < names.length; i++) Object.defineProperty(target, names[i], { value: undefined, writable: true, enumerable: true, configurable: false });
+    Object.defineProperty(target, toStringTag, { value: 'Module' });
+    Object.preventExtensions(target);
+    var exported = function(key) { return typeof key === 'string' && hasOwn(bindings, key); };
+    var current = function(key) {
+      var value = bindings[key];
+      Object.defineProperty(target, key, { value: value });
+      return { value: value, writable: true, enumerable: true, configurable: false };
+    };
+    return new Proxy(target, {
+      get: function(object, key) { return exported(key) ? bindings[key] : Reflect.get(object, key); },
+      set: function() { return false; },
+      has: function(object, key) { return exported(key) || Reflect.has(object, key); },
+      deleteProperty: function(object, key) { return exported(key) ? false : Reflect.deleteProperty(object, key); },
+      getOwnPropertyDescriptor: function(object, key) {
+        if (!exported(key)) return Reflect.getOwnPropertyDescriptor(object, key);
+        return current(key);
+      },
+      defineProperty: function(object, key, descriptor) {
+        if (!exported(key)) return Reflect.defineProperty(object, key, descriptor);
+        var existing = current(key);
+        if (descriptor.configurable === true || descriptor.enumerable === false || descriptor.writable === false) return false;
+        if ('get' in descriptor || 'set' in descriptor) return false;
+        return !('value' in descriptor) || Object.is(descriptor.value, existing.value);
+      },
+      ownKeys: function() { return names.concat([toStringTag]); }
+    });
+  };
+})(Object, Proxy, Reflect, Symbol.toStringTag);
 __vm_bridge.imports = [${(artifact.hostImports ?? []).map((_, index) => `__vm_import_${index}`).join(', ')}];
 var __vm_hasGlobal = Reflect.has, __vm_getGlobal = Reflect.get, __vm_ReferenceError = ReferenceError;
 __vm_bridge.getGlobal = function(name, allowMissing) {

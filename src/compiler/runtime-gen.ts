@@ -46,6 +46,8 @@ function __scriptvmRun(metadata, globalObject) {
   var intrinsicTypeError = TypeError;
   var intrinsicReferenceError = ReferenceError;
   var intrinsicSyntaxError = SyntaxError;
+  var intrinsicEval = eval;
+  var intrinsicEvalError = EvalError;
   var intrinsicObjectIsExtensible = Object.isExtensible;
   var intrinsicReflect = Reflect;
   var intrinsicReflectApply = Reflect.apply;
@@ -138,7 +140,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     // switch, and the existence check only matters when the read is undefined.
     if (name.charCodeAt(0) !== 64) {
       var value = globalObject[name];
-      if (value === undefined && !(name in globalObject)) throw new intrinsicReferenceError(name + ' is not defined');
+      if (value === undefined && !(name in globalObject)) return readHostLexical(name);
       return value;
     }
     switch (name) {
@@ -252,10 +254,70 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     }
   }
   function deleteGlobal(name) {
+    // A host lexical binding is a declarative binding: it cannot be deleted.
+    if (!(name in globalObject) && hostLexicalDeclared(name)) return false;
     return intrinsicReflectDelete(globalObject, name);
   }
 
+  // Bindings that other scripts declared with let, const or class live in the
+  // host's global lexical environment, not on the global object. Only the
+  // identifier itself is evaluated, by indirect eval in the global scope; a
+  // host that forbids dynamic evaluation (CSP) keeps the global-object result.
+  var hostEvaluation = { blocked: false };
+  function hostEvaluate(code) {
+    // Once a CSP blocks evaluation, stop trying (each attempt can be reported).
+    if (hostEvaluation.blocked) return null;
+    try {
+      return { value: intrinsicEval(code) };
+    } catch (error) {
+      if (error instanceof intrinsicEvalError) {
+        hostEvaluation.blocked = true;
+        return null;
+      }
+      // The generated helper is invalid for this name (a strict reserved word).
+      if (error instanceof intrinsicSyntaxError) return null;
+      throw error;
+    }
+  }
+  function readHostLexical(name) {
+    var result = name === 'arguments' || name === 'eval' ? null : hostEvaluate(name);
+    if (result === null) throw new intrinsicReferenceError(name + ' is not defined');
+    return result.value;
+  }
+  function typeofGlobal(name) {
+    // Read first: Node 20's contextified globals also run accessors for the in operator.
+    var value = globalObject[name];
+    if (value !== undefined || name in globalObject) return typeof value;
+    var result = name === 'arguments' || name === 'eval' ? null : hostEvaluate('typeof ' + name);
+    return result === null ? 'undefined' : result.value;
+  }
+  var hostLexicalWriters = intrinsicObjectCreate(null);
+  // Returns true when a host lexical binding received the value. Inside the
+  // generated functions, arguments and eval name the function's own bindings,
+  // so they never resolve to a host declaration.
+  function hostLexicalWriter(name) {
+    if (name === 'arguments' || name === 'eval') return null;
+    var writer = hostLexicalWriters[name];
+    if (writer === undefined) {
+      var declared = hostEvaluate('(function () { try { ' + name + '; return true; } catch (error) { return false; } })');
+      var setter = hostEvaluate('(function (value) { ' + name + ' = value; })');
+      writer = hostLexicalWriters[name] = declared === null || setter === null ? null : { declared: declared.value, set: setter.value };
+    }
+    return writer;
+  }
+  function hostLexicalDeclared(name) {
+    var writer = hostLexicalWriter(name);
+    return writer !== null && writer.declared();
+  }
+  function writeHostLexical(name, value) {
+    var writer = hostLexicalWriter(name);
+    if (writer === null || !writer.declared()) return false;
+    writer.set(value);
+    return true;
+  }
+
   function writeGlobal(name, value, strict) {
+    if (!(name in globalObject) && writeHostLexical(name, value)) return;
     if (strict && !(name in globalObject)) throw new intrinsicReferenceError(name + ' is not defined');
     if (!intrinsicReflectSet(globalObject, name, value) && strict) throw new intrinsicTypeError('Cannot assign global ' + name);
   }
@@ -480,6 +542,8 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     return frame
   }
 
+  // Function.prototype.toString shows a VM function's wrapper, so the wrapper
+  // only forwards to a local entry instead of naming interpreter internals.
   function createClosure(functionId, parentEnv) {
     var meta = metadata.functions[functionId]
     var closure
@@ -493,32 +557,32 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       }
       // Parameter expressions run when the generator is called, before its first
       // next(). A concise method keeps this eager wrapper non-constructable.
-      closure = { invoke() {
-        'use strict';
-        var args = argumentValues(arguments, closure)
-        var frame = prepareGenerator(functionId, parentEnv, this, args)
+      var entry = function (receiver, values) {
+        var args = argumentValues(values, closure)
+        var frame = prepareGenerator(functionId, parentEnv, receiver, args)
         // The native wrapper creates the generator object from its own
         // prototype property, including the %GeneratorPrototype% fallback.
         generator.prototype = closure.prototype
-        return generator(frame, this, args)
-      } }.invoke
+        return generator(frame, receiver, args)
+      }
+      closure = { invoke() { 'use strict'; return entry(this, arguments) } }.invoke
       intrinsicObjectSetPrototypeOf(closure, intrinsicObjectGetPrototypeOf(generator))
       intrinsicObjectDefineProperty(closure, 'prototype', { value: generator.prototype, writable: true })
     } else if (meta.async) {
-      closure = async function() {
-        'use strict';
-        return await executeAsync(functionId, parentEnv, this, argumentValues(arguments, closure), new.target)
+      var entry = function (receiver, values, target) {
+        return executeAsync(functionId, parentEnv, receiver, argumentValues(values, closure), target)
       }
+      closure = async function () { 'use strict'; return await entry(this, arguments, new.target) }
     } else if (meta.method) {
-      closure = { invoke() {
-        'use strict';
-        return executeSync(functionId, parentEnv, this, argumentValues(arguments, closure), undefined)
-      } }.invoke
-    } else {
-      closure = function() {
-        'use strict';
-        return executeSync(functionId, parentEnv, this, argumentValues(arguments, closure), new.target)
+      var entry = function (receiver, values) {
+        return executeSync(functionId, parentEnv, receiver, argumentValues(values, closure), undefined)
       }
+      closure = { invoke() { 'use strict'; return entry(this, arguments) } }.invoke
+    } else {
+      var entry = function (receiver, values, target) {
+        return executeSync(functionId, parentEnv, receiver, argumentValues(values, closure), target)
+      }
+      closure = function () { 'use strict'; return entry(this, arguments, new.target) }
     }
     intrinsicObjectDefineProperty(closure, 'name', {
       value: meta.name === null ? '' : meta.name,
@@ -601,7 +665,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               regs[code[pc++]] = readGlobal(metadata.constantPool[code[pc++]])
               break
             case OPCODES.TYPEOF_GLOBAL:
-              regs[code[pc++]] = typeof globalObject[metadata.constantPool[code[pc++]]]
+              regs[code[pc++]] = typeofGlobal(metadata.constantPool[code[pc++]])
               break
             case OPCODES.STORE_GLOBAL:
               writeGlobal(metadata.constantPool[code[pc++]], regs[code[pc++]], code[pc++])
@@ -859,7 +923,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               regs[code[pc++]] = readGlobal(metadata.constantPool[code[pc++]])
               break
             case OPCODES.TYPEOF_GLOBAL:
-              regs[code[pc++]] = typeof globalObject[metadata.constantPool[code[pc++]]]
+              regs[code[pc++]] = typeofGlobal(metadata.constantPool[code[pc++]])
               break
             case OPCODES.STORE_GLOBAL:
               writeGlobal(metadata.constantPool[code[pc++]], regs[code[pc++]], code[pc++])
@@ -1118,7 +1182,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               regs[code[pc++]] = readGlobal(metadata.constantPool[code[pc++]])
               break
             case OPCODES.TYPEOF_GLOBAL:
-              regs[code[pc++]] = typeof globalObject[metadata.constantPool[code[pc++]]]
+              regs[code[pc++]] = typeofGlobal(metadata.constantPool[code[pc++]])
               break
             case OPCODES.STORE_GLOBAL:
               writeGlobal(metadata.constantPool[code[pc++]], regs[code[pc++]], code[pc++])
@@ -1391,7 +1455,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               regs[code[pc++]] = readGlobal(metadata.constantPool[code[pc++]])
               break
             case OPCODES.TYPEOF_GLOBAL:
-              regs[code[pc++]] = typeof globalObject[metadata.constantPool[code[pc++]]]
+              regs[code[pc++]] = typeofGlobal(metadata.constantPool[code[pc++]])
               break
             case OPCODES.STORE_GLOBAL:
               writeGlobal(metadata.constantPool[code[pc++]], regs[code[pc++]], code[pc++])

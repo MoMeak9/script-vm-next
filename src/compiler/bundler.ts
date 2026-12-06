@@ -12,6 +12,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as parser from '@babel/parser'
 import traverse from '@babel/traverse'
+import type { NodePath } from '@babel/traverse'
 import * as types from '@babel/types'
 import generator from '@babel/generator'
 import type { ProgramArtifact } from './types'
@@ -350,6 +351,12 @@ function transformModule(
       types.numericLiteral(hostImports.get(url)!.index), true,
     )
   }
+  const immutableImportTarget = (access: types.Expression, name: string) => types.memberExpression(types.objectExpression([
+    types.objectMethod('get', types.identifier('value'), [], types.blockStatement([types.returnStatement(types.cloneNode(access, true))])),
+    types.objectMethod('set', types.identifier('value'), [types.identifier('_')], types.blockStatement([types.throwStatement(types.newExpression(
+      types.memberExpression(types.identifier(notifyIdentifier), types.identifier('TypeError')),
+      [types.stringLiteral(`Assignment to imported binding '${name}'`)]))])),
+  ]), types.identifier('value'))
   const property = (object: types.Expression, name: string) =>
     types.memberExpression(object, types.stringLiteral(name), true)
 
@@ -466,9 +473,6 @@ function transformModule(
       const namespace = namespaceFor(specifier)
       for (const spec of p.node.specifiers) {
         const binding = p.scope.getBinding(spec.local.name)!
-        if (binding.constantViolations.length) {
-          throw new Error(`Cannot assign to imported binding '${spec.local.name}' in '${moduleId}'`)
-        }
         let access: types.Expression
         if (types.isImportNamespaceSpecifier(spec)) {
           access = namespace
@@ -476,6 +480,30 @@ function transformModule(
           access = property(namespaceFor(specifier, 'default'), 'default')
         } else {
           access = property(namespaceFor(specifier, exportName(spec.imported)), exportName(spec.imported))
+        }
+        // Import bindings are immutable but writing one is not an early error:
+        // each write target becomes an accessor that reads the live binding
+        // and throws TypeError when the write executes.
+        for (const violation of binding.constantViolations) {
+          const target = (violation.isUpdateExpression() ? violation.get('argument')
+            : violation.isAssignmentExpression() || violation.isForXStatement() ? violation.get('left') : null) as NodePath | null
+          if (!target) throw new Error(`Cannot assign to imported binding '${spec.local.name}' in '${moduleId}'`)
+          // Only assignment targets are rewritten, never property keys; a
+          // shorthand `{ x }` pattern keeps its key and loses the shorthand.
+          const writes = (target.getOuterBindingIdentifierPaths()[spec.local.name] ?? []) as NodePath<types.Identifier>[]
+          for (const write of [].concat(writes) as NodePath<types.Identifier>[]) {
+            const replacement = immutableImportTarget(access, spec.local.name)
+            if (write.parentPath.isObjectProperty() && write.key === 'value') {
+              write.parentPath.node.shorthand = false
+              write.parentPath.node.key = types.identifier(spec.local.name)
+              write.parentPath.node.value = replacement
+            } else if (write.parentPath.isAssignmentPattern() && write.parentPath.parentPath.isObjectProperty({ shorthand: true })) {
+              write.parentPath.parentPath.node.shorthand = false
+              write.replaceWith(replacement)
+            } else {
+              write.replaceWith(replacement)
+            }
+          }
         }
         for (const reference of binding.referencePaths) {
           if (reference.parentPath.isExportSpecifier()) continue
@@ -491,14 +519,35 @@ function transformModule(
     },
     ExportDefaultDeclaration(p) {
       const declaration = p.node.declaration
-      if (types.isFunctionDeclaration(declaration) || types.isClassDeclaration(declaration)) {
-        declaration.id ??= program!.scope.generateUidIdentifier('default')
+      // Anonymous default exports are named "default" (NamedEvaluation). A
+      // property key performs that naming once the generated code is reparsed.
+      const namedDefault = (value: types.Expression) => types.memberExpression(
+        types.objectExpression([types.objectProperty(types.identifier('default'), value)]), types.identifier('default'))
+      if (types.isFunctionDeclaration(declaration) && !declaration.id) {
+        // Keep hoisting: name the generated declaration when the module starts.
+        declaration.id = program!.scope.generateUidIdentifier('default')
         exports.get('default')!.local = declaration.id.name
+        p.replaceWith(declaration)
+        // The prelude runs at instantiation, before cyclic importers can
+        // observe the hoisted function.
+        prelude.push(types.expressionStatement(types.callExpression(
+          types.memberExpression(types.memberExpression(types.identifier(notifyIdentifier), types.identifier('Object')), types.identifier('defineProperty')),
+          [types.identifier(declaration.id.name), types.stringLiteral('name'), types.objectExpression([
+            types.objectProperty(types.identifier('value'), types.stringLiteral('default')),
+            types.objectProperty(types.identifier('configurable'), types.booleanLiteral(true)),
+          ])])))
+      } else if (types.isFunctionDeclaration(declaration) || types.isClassDeclaration(declaration) && declaration.id) {
+        exports.get('default')!.local = declaration.id!.name
         p.replaceWith(declaration)
       } else {
         const temp = program!.scope.generateUidIdentifier('default')
         exports.get('default')!.local = temp.name
-        p.replaceWith(types.variableDeclaration('const', [types.variableDeclarator(temp, declaration as types.Expression)]))
+        const value = types.isClassDeclaration(declaration)
+          ? types.classExpression(null, declaration.superClass, declaration.body, declaration.decorators)
+          : declaration as types.Expression
+        const anonymous = types.isClassExpression(value) || types.isArrowFunctionExpression(value) || types.isFunctionExpression(value)
+        p.replaceWith(types.variableDeclaration(types.isClassDeclaration(declaration) ? 'let' : 'const',
+          [types.variableDeclarator(temp, anonymous && !(value as { id?: unknown }).id ? namedDefault(value) : value)]))
       }
     },
     ExportNamedDeclaration(p) {
@@ -875,19 +924,13 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
     hostExports: [...moduleExports!.get(entryId)!].flatMap(([exported, binding]) => binding.host ? [{ exported, ...binding.host }] : []),
   }
 
-  // VM property stores use Reflect.set. A namespace proxy enforces the ESM
-  // read-only contract even when a namespace escapes through a function call.
+  // VM property stores use Reflect.set. The bridge's module namespace proxy
+  // enforces the ESM read-only contract even when a namespace escapes.
   // Host intrinsics come from the private bridge, avoiding user bindings while
   // preserving observable names of user function and class declarations.
   const hostObject = `${notifyIdentifier}.Object`
   const namespaceInit = isCJS ? '{}' : `${hostObject}.create(null)`
-  const namespaceResult = isCJS ? exportsIdentifier : `new ${notifyIdentifier}.Proxy(${hostObject}.preventExtensions(${exportsIdentifier}), {
-    set: function() { throw new ${notifyIdentifier}.TypeError('Cannot assign to a module namespace'); },
-    deleteProperty: function(target, name) {
-      if (${hostObject}.prototype.hasOwnProperty.call(target, name)) throw new ${notifyIdentifier}.TypeError('Cannot delete a module export');
-      return true;
-    }
-  })`
+  const namespaceResult = isCJS ? exportsIdentifier : `${notifyIdentifier}.namespace(${exportsIdentifier})`
 
   if (!isCJS && cyclic) {
     const instancesIdentifier = uniqueName('__moduleInstances')

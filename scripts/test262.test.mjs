@@ -235,6 +235,69 @@ test('an unhandled rejection left by one variant does not fail the next', async 
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('module audit selects ES2015 module cases and judges compile-time negatives', async () => {
+  const { judge, selectModuleCase } = await import('./test262/module-audit.mjs')
+  const select = body => selectModuleCase('test/language/module-code/a.js', '', metadata(body))
+  assert.deepEqual(select('flags: [module]'), {})
+  assert.deepEqual(select(''), { exclude: 'not-module' })
+  assert.deepEqual(select('flags: [module, async]'), { exclude: 'flag:async' })
+  assert.deepEqual(select('flags: [module]\nfeatures: [top-level-await]'), { exclude: 'post-es2015' })
+  const parseNegative = metadata('flags: [module]\nnegative:\n  phase: parse\n  type: SyntaxError')
+  const syntaxError = Object.assign(new Error('bad'), { code: 'SYNTAX_ERROR', stage: 'parse', cause: new SyntaxError('bad') })
+  assert.equal(judge(parseNegative, undefined, syntaxError, 'vm').status, 'pass')
+  assert.equal(judge(parseNegative, { ok: false, name: 'SyntaxError' }, undefined, 'vm').status, 'fail')
+  assert.equal(judge(parseNegative, { ok: false, name: 'SyntaxError' }).status, 'pass')
+  assert.equal(judge(parseNegative, undefined, Object.assign(new Error('x'), { code: 'COMPILATION_ERROR', stage: 'lower' })).status, 'fail')
+  assert.equal(judge(parseNegative, { ok: true }).status, 'fail')
+  const resolution = metadata('flags: [module]\nnegative:\n  phase: resolution\n  type: SyntaxError')
+  assert.equal(judge(resolution, undefined, Object.assign(new Error('missing'), { code: 'BUNDLE_ERROR', stage: 'bundle' }), 'vm').status, 'pass')
+  const runtime = metadata('flags: [module]\nnegative:\n  phase: runtime\n  type: TypeError')
+  assert.equal(judge(runtime, { ok: false, name: 'TypeError' }).status, 'pass')
+  assert.equal(judge(runtime, { ok: true }).status, 'fail')
+  assert.equal(judge(metadata('flags: [module]'), { ok: false, harness: true, name: 'Error', message: 'x' }).status, 'fail')
+})
+
+test('module audit stages cases as ES modules so import-free files keep module semantics', async () => {
+  const { stageModuleTree, auditModuleCase } = await import('./test262/module-audit.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-stage-'))
+  const vendor = new URL('../vendor/test262/', import.meta.url)
+  try {
+    mkdirSync(join(root, 'harness'))
+    for (const name of ['sta.js', 'assert.js']) writeFileSync(join(root, 'harness', name), readFileSync(new URL(`harness/${name}`, vendor)))
+    mkdirSync(join(root, 'test/language/module-code'), { recursive: true })
+    // `return` at the top level is a SyntaxError only when parsed as a module.
+    writeFileSync(join(root, 'test/language/module-code/return.js'), 'return;\n')
+    const caseRoot = stageModuleTree(root, root)
+    const syntaxError = Object.assign(new Error('bad'), { code: 'SYNTAX_ERROR', stage: 'parse', cause: new SyntaxError('bad') })
+    const result = await auditModuleCase({ root, caseRoot, path: 'test/language/module-code/return.js', workDir: root,
+      metadata: metadata('flags: [module]\nnegative:\n  phase: parse\n  type: SyntaxError'), transform: () => { throw syntaxError } })
+    assert.equal(result.status, 'pass')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('module audit runs native and compiled modules in separate processes', async () => {
+  const { auditModuleCase } = await import('./test262/module-audit.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-modules-'))
+  const vendor = new URL('../vendor/test262/', import.meta.url)
+  try {
+    mkdirSync(join(root, 'harness'))
+    for (const name of ['sta.js', 'assert.js']) writeFileSync(join(root, 'harness', name), readFileSync(new URL(`harness/${name}`, vendor)))
+    writeFileSync(join(root, 'dep_FIXTURE.js'), 'export const value = 2;\n')
+    writeFileSync(join(root, 'pass.js'), "import { value } from './dep_FIXTURE.js';\nassert.sameValue(value, 2);\n")
+    writeFileSync(join(root, 'oracle.js'), 'assert.sameValue(1, 2);\n')
+    const copy = file => readFileSync(file, 'utf8')
+    const options = { root, transform: copy, workDir: root }
+    const moduleCase = path => auditModuleCase({ ...options, path, metadata: metadata('flags: [module]') })
+    // The fake transform copies the module, so the relative import resolves only natively.
+    assert.equal((await moduleCase('oracle.js')).failure, 'native-oracle')
+    const compiled = await auditModuleCase({ ...options, path: 'pass.js', metadata: metadata('flags: [module]'), transform: file => copy(file).replace("from './dep_FIXTURE.js'", `from ${JSON.stringify(join(root, 'dep_FIXTURE.js'))}`) })
+    assert.equal(compiled.status, 'pass')
+    const rejected = await auditModuleCase({ ...options, path: 'pass.js', metadata: metadata('flags: [module]\nnegative:\n  phase: parse\n  type: SyntaxError'),
+      transform: () => { throw Object.assign(new Error('bad'), { code: 'SYNTAX_ERROR', stage: 'parse', cause: new SyntaxError('bad') }) } })
+    assert.equal(rejected.failure, 'native-oracle')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('workers are recycled after a bounded number of variants without losing results', async () => {
   const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-recycle-'))
   try {
