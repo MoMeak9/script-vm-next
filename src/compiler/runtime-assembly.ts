@@ -16,8 +16,8 @@ const generate: typeof generateModule = typeof generateModule === 'function'
 // never names from user source. A misspelled/missing private helper must fail at
 // compilation instead of accidentally becoming a lookup on the execution host.
 const HOST_BINDINGS = new Set([
-  'Array', 'Error', 'Function', 'Object', 'Proxy', 'ReferenceError', 'Reflect',
-  'Symbol', 'SyntaxError', 'TypeError', 'WeakMap', 'WeakSet', 'arguments', 'undefined',
+  'Array', 'Error', 'EvalError', 'Function', 'Object', 'Proxy', 'ReferenceError', 'Reflect',
+  'Symbol', 'SyntaxError', 'TypeError', 'WeakMap', 'WeakSet', 'arguments', 'eval', 'undefined',
 ])
 const EXECUTORS = new Map([
   ['executeSync', 'sync'], ['executeAsync', 'async'],

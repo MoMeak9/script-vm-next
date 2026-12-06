@@ -362,3 +362,48 @@ describe('script global declaration instantiation', () => {
     expect(esm.result).toBe('undefined')
   })
 })
+
+describe('host global lexical bindings', () => {
+  const prelude = 'const hostConst = 1; let hostLet = 2; class HostClass {}'
+  const observe = (source: string, compiled: boolean, contextOptions?: vm.CreateContextOptions) => {
+    const context = vm.createContext({}, contextOptions)
+    vm.runInContext(prelude, context)
+    const code = compiled ? compileSource(source).code : source
+    try { vm.runInContext(code, context) } catch (error) { return { error: (error as Error).constructor.name } }
+    return structuredClone(context.__result)
+  }
+
+  it('reads, assigns and typeof-checks let, const and class bindings declared by other scripts', () => {
+    const source = `
+      var results = [hostConst, typeof hostLet, typeof HostClass, typeof undeclared];
+      hostLet = 5;
+      results.push(hostLet);
+      try { hostConst = 3; } catch (error) { results.push(error.constructor.name); }
+      try { undeclared; } catch (error) { results.push(error.constructor.name); }
+      implicitGlobal = 7;
+      results.push(globalThis.implicitGlobal, Object.getOwnPropertyDescriptor(globalThis, 'hostLet'));
+      globalThis.__result = results;
+    `
+    expect(observe(source, true)).toEqual(observe(source, false))
+  })
+
+  it('keeps global-object resolution when the host forbids dynamic evaluation', () => {
+    const options = { codeGeneration: { strings: false } }
+    expect(observe('globalThis.__result = [typeof hostConst, typeof Math];', true, options)).toEqual(['undefined', 'object'])
+    expect(observe('globalThis.__result = hostConst;', true, options)).toEqual({ error: 'ReferenceError' })
+  })
+})
+
+describe('VM function source text', () => {
+  it('does not expose interpreter internals through Function.prototype.toString', () => {
+    const context = vm.createContext({})
+    vm.runInContext(compileSource(`
+      globalThis.__result = [function named(a) { return a; }, function* gen() {}, async function run() {}, { method() {} }.method, () => 1]
+        .map(fn => Function.prototype.toString.call(fn));
+    `).code, context)
+    for (const text of context.__result as string[]) {
+      expect(text).not.toMatch(/execute(Sync|Async|Generator)|functionId|parentEnv|argumentValues|prepareGenerator/)
+      expect(text).toMatch(/\brun\(this, arguments/)
+    }
+  })
+})
