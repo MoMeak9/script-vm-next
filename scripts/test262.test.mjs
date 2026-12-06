@@ -280,13 +280,14 @@ test('module audit runs native and compiled modules in separate processes', asyn
 
 test('workers are recycled after a bounded number of variants without losing results', async () => {
   const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-recycle-'))
-  const vendor = new URL('../vendor/test262/', import.meta.url)
   try {
-    mkdirSync(join(root, 'harness'))
-    for (const name of ['sta.js', 'assert.js']) writeFileSync(join(root, 'harness', name), readFileSync(new URL(`harness/${name}`, vendor)))
-    writeFileSync(join(root, 'case.js'), '/*---\nflags: [noStrict]\n---*/\nvar x = 1;\n')
-    const job = { root, path: 'case.js', metadata: metadata('flags: [noStrict]'), mode: 'sloppy', runtime: 'auto' }
-    const results = await runJobs([job, job, job, job, job], { workers: 2, recycleAfter: 1 })
-    assert.deepEqual(results.map(result => result.status), ['pass', 'pass', 'pass', 'pass', 'pass'])
+    const workerFile = join(root, 'thread-worker.mjs')
+    writeFileSync(workerFile, "import { parentPort, threadId } from 'node:worker_threads'\nparentPort.on('message', () => parentPort.postMessage({ status: 'pass', detail: String(threadId) }))\n")
+    const jobs = Array.from({ length: 3 }, () => ({ path: 'case.js' }))
+    const recycled = await runJobs(jobs, { workers: 1, recycleAfter: 1, workerFile: pathToFileURL(workerFile) })
+    assert.deepEqual(recycled.map(result => result.status), ['pass', 'pass', 'pass'])
+    assert.equal(new Set(recycled.map(result => result.detail)).size, 3)
+    const reused = await runJobs(jobs, { workers: 1, workerFile: pathToFileURL(workerFile) })
+    assert.equal(new Set(reused.map(result => result.detail)).size, 1)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
