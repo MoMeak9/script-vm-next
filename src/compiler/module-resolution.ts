@@ -94,6 +94,29 @@ export function resolveStaticImports(
   return resolved
 }
 
+/**
+ * Package manifests that decide how `filename` is resolved or classified: the
+ * nearest `package.json` (package scope: `type`, `imports`, self-reference) and,
+ * inside `node_modules`, the package root manifest (`exports`, `main`).
+ */
+export function resolutionManifests(filename: string): string[] {
+  const manifests: string[] = []
+  const inPackage = filename.split(path.sep).includes('node_modules')
+  let directory = path.dirname(filename)
+  while (path.basename(directory) !== 'node_modules') {
+    const parent = path.dirname(directory)
+    const container = path.basename(parent).startsWith('@') ? path.dirname(parent) : parent
+    const packageRoot = path.basename(container) === 'node_modules'
+    const manifest = path.join(directory, 'package.json')
+    if ((!manifests.length || packageRoot) && fs.existsSync(manifest)) manifests.push(manifest)
+    // Outside node_modules only the nearest manifest matters; inside, continue
+    // to the package root that owns `exports` and `main`.
+    if (packageRoot || parent === directory || manifests.length && !inPackage) break
+    directory = parent
+  }
+  return manifests
+}
+
 function isCommonJS(filename: string): boolean {
   if (filename.endsWith('.cjs')) return true
   if (filename.endsWith('.mjs') || filename.endsWith('.ts')) return false

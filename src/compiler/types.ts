@@ -78,4 +78,12 @@ export interface BundleResult {
 export interface CompiledOutput {
   code: string
   artifact: ProgramArtifact
+  /**
+   * File API only: absolute real paths of the files that produced `code` — the
+   * entry, every inlined dependency, natively imported `file:` dependencies
+   * whose classification was read, and the `package.json` files that decided
+   * module format or package resolution. Build tools register these with their
+   * watcher. Paths whose absence affected resolution are not included.
+   */
+  watchFiles?: string[]
 }

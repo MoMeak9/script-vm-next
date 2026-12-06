@@ -10,13 +10,14 @@
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as parser from '@babel/parser'
 import traverse from '@babel/traverse'
 import type { NodePath } from '@babel/traverse'
 import * as types from '@babel/types'
 import generator from '@babel/generator'
 import type { ProgramArtifact } from './types'
-import { resolveStaticImports, type ResolvedImport } from './module-resolution'
+import { resolutionManifests, resolveStaticImports, type ResolvedImport } from './module-resolution'
 
 export interface BundleOptions {
   /** Extra module names to treat as external (not inlined) */
@@ -69,16 +70,24 @@ function resolveModulePath(specifier: string, fromDir: string): string | null {
 // Dependency graph building
 // ────────────────────────────────────────────────
 
+/** Record a file read for the bundle and the manifests that classified it. */
+function recordInput(inputs: Set<string>, filename: string): void {
+  inputs.add(filename)
+  for (const manifest of resolutionManifests(filename)) inputs.add(manifest)
+}
+
 function collectModules(
   entryPath: string,
   externals: Set<string>,
-  entryDir: string
+  entryDir: string,
+  inputs: Set<string>
 ): Map<string, ModuleInfo> {
   const modules = new Map<string, ModuleInfo>()
   function visit(absPath: string) {
     const realPath = fs.realpathSync(absPath)
     const id = path.relative(entryDir, realPath)
     if (modules.has(id)) return
+    recordInput(inputs, realPath)
     const source = fs.readFileSync(realPath, 'utf-8')
     const ast = parseModule(source)
     const specifiers: string[] = []
@@ -92,6 +101,11 @@ function collectModules(
       }
     }
     const imports = resolveStaticImports(specifiers, realPath, externals)
+    for (const resolved of imports.values()) {
+      // A native file: import was classified (CommonJS or ESM) from its source
+      // and package scope; a change there can move it into the inlined graph.
+      if (resolved.external?.startsWith('file:')) recordInput(inputs, fileURLToPath(resolved.external))
+    }
     const deps: string[] = []
     modules.set(id, { id, absPath: realPath, source, deps, imports })
     for (const resolved of imports.values()) {
@@ -588,7 +602,8 @@ function transformModule(
 
 function collectCJSModules(
   entryPath: string,
-  externals: Set<string>
+  externals: Set<string>,
+  inputs: Set<string>
 ): Map<string, ModuleInfo> {
   const modules = new Map<string, ModuleInfo>()
   const visited = new Set<string>()
@@ -597,6 +612,7 @@ function collectCJSModules(
     const realPath = fs.realpathSync(absPath)
     if (visited.has(realPath)) return
     visited.add(realPath)
+    recordInput(inputs, realPath)
 
     const source = fs.readFileSync(realPath, 'utf-8')
     const entryDir = path.dirname(realPath)
@@ -876,6 +892,8 @@ export interface BundleResult {
   hostExports?: ProgramArtifact['hostExports']
   /** Generated name of the entry namespace returned by the VM. */
   exportsIdentifier?: string
+  /** Absolute paths of every file and package manifest the bundle read. */
+  inputs: string[]
 }
 
 /**
@@ -889,9 +907,11 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const isCJS = options.sourceType === 'script'
 
   // Build dependency graph (ESM or CJS)
+  const inputSet = new Set<string>()
   const modules = isCJS
-    ? collectCJSModules(absEntry, externals)
-    : collectModules(absEntry, externals, entryDir)
+    ? collectCJSModules(absEntry, externals, inputSet)
+    : collectModules(absEntry, externals, entryDir, inputSet)
+  const inputs = [...inputSet]
 
   const entryId = path.relative(entryDir, absEntry)
   const { sorted: sortedIds, cyclic } = topoSort(modules, entryId, !isCJS)
@@ -917,7 +937,8 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const transform = (source: string, id: string, entry: string, external: Set<string>, dir: string) =>
     isCJS ? transformCJSModule(source, id, entry, external, dir)
       : transformModule(source, id, entry, external, dir, moduleExports!.get(id)!, notifyIdentifier, registryIdentifier, exportsIdentifier, cyclic, modules, hostImports)
-  const notifyMetadata = () => isCJS ? {} : {
+  const notifyMetadata = () => isCJS ? { inputs } : {
+    inputs,
     notifyIdentifier,
     exportsIdentifier,
     hostImports: [...hostImports].map(([source, item]) => ({ source, names: [...item.names] })),
