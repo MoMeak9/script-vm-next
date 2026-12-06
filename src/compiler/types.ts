@@ -65,6 +65,15 @@ export interface ProgramArtifact {
   hostImports?: Array<{ source: string; names: string[] }>
   /** Entry exports delegated directly to native host bindings. */
   hostExports?: Array<{ exported: string; source: string; imported: string; namespace?: boolean }>
+  /** Specifiers whose `export * from` is linked natively by the host. */
+  hostStarExports?: string[]
+  /**
+   * Module instance protocol (compileModule): the VM returns `{ namespace,
+   * evaluate }` and the ESM wrapper instantiates before evaluating, so native
+   * cycles can call exported functions early. Listed exports get host bindings
+   * initialized at instantiation like their native counterparts.
+   */
+  moduleInstance?: { functionExports: string[]; varExports: string[] }
   debugInfo?: {
     instructions: string[]
   }

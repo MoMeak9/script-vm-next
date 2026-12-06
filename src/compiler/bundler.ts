@@ -213,7 +213,9 @@ function collectModuleExports(
   modules: Map<string, ModuleInfo>,
   sortedIds: string[],
   externals: Set<string>,
-  entryDir: string
+  entryDir: string,
+  /** When provided, host star re-exports are collected for native linking. */
+  hostStars?: string[]
 ): Map<string, ModuleExports> {
   const records = new Map<string, { explicit: ModuleExports; imports: ModuleExports; stars: string[] }>()
   const internal = (id: string, source: string) => Boolean(modules.get(id)!.imports!.get(source)?.filename)
@@ -240,6 +242,12 @@ function collectModuleExports(
     }
     for (const node of ast.program.body) {
       if (types.isExportAllDeclaration(node)) {
+        if (!internal(id, node.source.value) && hostStars) {
+          // The host links `export * from` itself, including ambiguity and
+          // shadowing by this module's explicit exports.
+          if (!hostStars.includes(node.source.value)) hostStars.push(node.source.value)
+          continue
+        }
         if (!internal(id, node.source.value)) {
           throw new Error(`Star re-exports from host external module '${node.source.value}' cannot be statically linked. Bundle an ESM dependency instead; CommonJS, builtin and explicitly external star exports are not supported`)
         }
@@ -1016,6 +1024,98 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   }
 
   return { code: parts.join('\n'), entryExports, ...notifyMetadata() }
+}
+
+export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
+  /** Original specifiers re-exported with `export * from`, linked by the host. */
+  hostStarExports: string[]
+  /** Exports whose host binding exists before evaluation, as in native ESM. */
+  functionExports: string[]
+  varExports: string[]
+}
+
+/**
+ * Rewrite one ES module given as text, without reading files or resolving
+ * specifiers. Every dependency stays a native import with its original
+ * specifier, in source order. The module body runs inside a generator so the
+ * host wrapper can instantiate it (hoisted functions, export getters) before
+ * evaluating it, which native/VM cycles need.
+ */
+export function bundleModuleSource(source: string, filename: string): ModuleSourceBundle {
+  const absEntry = path.resolve(filename)
+  const entryDir = path.dirname(absEntry)
+  const entryId = path.relative(entryDir, absEntry)
+  const ast = parseModule(source)
+  const imports = new Map<string, ResolvedImport>()
+  for (const node of ast.program.body) {
+    if (types.isImportDeclaration(node) || types.isExportAllDeclaration(node)
+      || types.isExportNamedDeclaration(node) && node.source) {
+      if (node.attributes?.length || node.assertions?.length) {
+        throw new Error(`Import attributes are not supported by compileModule in '${filename}'`)
+      }
+      const specifier = node.source!.value
+      if (!imports.has(specifier)) imports.set(specifier, { external: specifier })
+    }
+  }
+  const modules = new Map<string, ModuleInfo>([[entryId, { id: entryId, absPath: absEntry, source, deps: [], imports }]])
+  const nativeOrder = nativeDependencyOrder(modules, entryId, entryDir)
+  const hostStarExports: string[] = []
+  const exports = collectModuleExports(modules, [entryId], new Set(), entryDir, hostStarExports).get(entryId)!
+
+  // Host bindings that native ESM initializes during instantiation.
+  let program: NodePath<types.Program>
+  traverse(ast, { Program(p) { program = p; p.stop() } })
+  const functionExports: string[] = []
+  const varExports: string[] = []
+  const defaultFunction = ast.program.body.some(node => types.isExportDefaultDeclaration(node)
+    && types.isFunctionDeclaration(node.declaration))
+  for (const [name, binding] of exports) {
+    if (binding.source) continue
+    const kind = name === 'default' && defaultFunction ? 'hoisted' : program!.scope.getBinding(binding.local)?.kind
+    if (kind === 'hoisted') functionExports.push(name)
+    else if (kind === 'var') varExports.push(name)
+  }
+
+  const usedNames = new Set<string>()
+  traverse(ast, { Identifier(p) { usedNames.add(p.node.name) }, noScope: true })
+  const uniqueName = (preferred: string) => {
+    let name = preferred
+    while (usedNames.has(name)) name += '_'
+    usedNames.add(name)
+    return name
+  }
+  const notifyIdentifier = uniqueName('__scriptvmNotifyExports')
+  const registryIdentifier = uniqueName('__m')
+  const exportsIdentifier = uniqueName('__exports')
+  const instanceIdentifier = uniqueName('__moduleInstance')
+  const hostImports = new Map(nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]))
+  const { code } = transformModule(source, entryId, entryId, new Set(), entryDir, exports, notifyIdentifier,
+    registryIdentifier, exportsIdentifier, true, modules, hostImports)
+  const namespaceInit = `${notifyIdentifier}.Object.create(null)`
+  // The VM returns an instance record: the live namespace after
+  // instantiation, and a function that evaluates the module body once.
+  const program_ = [
+    '"use strict";',
+    `var ${instanceIdentifier} = (function*() {`,
+    `  var ${exportsIdentifier} = ${namespaceInit};`,
+    code,
+    '})();',
+    `var ${exportsIdentifier} = {`,
+    `  namespace: ${notifyIdentifier}.namespace(${instanceIdentifier}.next().value),`,
+    `  evaluate: function() { ${instanceIdentifier}.next(); }`,
+    '};',
+  ].join('\n')
+  return {
+    code: program_,
+    entryExports: [...exports.keys()],
+    notifyIdentifier,
+    exportsIdentifier,
+    hostImports: [...hostImports].map(([url, item]) => ({ source: url, names: [...item.names] })),
+    hostExports: [...exports].flatMap(([exported, binding]) => binding.host ? [{ exported, ...binding.host }] : []),
+    hostStarExports,
+    functionExports,
+    varExports,
+  }
 }
 
 /**
