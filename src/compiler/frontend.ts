@@ -1919,6 +1919,13 @@ export function normalizeAst(file: t.File): t.File {
     },
 
     ForInStatement(path) {
+      // Annex B.3.6: a sloppy `for (var x = init in object)` evaluates and
+      // assigns the initializer once before the loop.
+      const left = path.node.left
+      if (t.isVariableDeclaration(left) && left.kind === 'var' && left.declarations[0].init) {
+        path.insertBefore(t.variableDeclaration('var', [t.variableDeclarator(t.cloneNode(left.declarations[0].id), left.declarations[0].init)]))
+        left.declarations[0].init = null
+      }
       // A host iterator preserves inherited enumeration, shadowing and deletion
       // semantics while the VM still executes every user-visible loop body.
       path.replaceWith(t.forOfStatement(
@@ -2064,9 +2071,21 @@ export function normalizeAst(file: t.File): t.File {
     },
     CatchClause(path) {
       if (path.node.param && t.isIdentifier(path.node.param)) {
+        const name = path.node.param.name
+        // Annex B.3.5: `var e` in `catch (e)` initializes the parameter but
+        // still declares `e` in the enclosing var scope, which renaming the
+        // parameter's binding would otherwise remove.
+        let redeclared = false
+        path.get('body').traverse({
+          Function(inner) { inner.skip() },
+          VariableDeclaration(declaration) {
+            if (declaration.node.kind === 'var' && declaration.node.declarations.some(item => t.isIdentifier(item.id, { name }))) redeclared = true
+          },
+        })
         const nextName = nextId()
-        sourceNames.set(nextName, path.node.param.name)
-        path.scope.rename(path.node.param.name, nextName)
+        sourceNames.set(nextName, name)
+        path.scope.rename(name, nextName)
+        if (redeclared) declareTempBindings(path, [t.identifier(name)])
       }
     },
   })

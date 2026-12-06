@@ -260,3 +260,22 @@ describe('NamedEvaluation of assignment targets', () => {
     `)
   })
 })
+
+describe('Annex B variable statements', () => {
+  it('declares a var that repeats a catch parameter name outside the catch block (B.3.5)', () => {
+    expectEquivalent(`
+      try { throw 1; } catch (e) { var e = 2; var inside = e; }
+      function f() { try { throw 'x'; } catch (err) { var err = 'assigned'; } return [typeof err, err]; }
+      globalThis.__result = [typeof e, e, inside, f()];
+    `)
+  })
+
+  it('evaluates a for-in var initializer before the loop in sloppy code (B.3.6)', () => {
+    expectEquivalent(`
+      var calls = 0;
+      for (var q = (calls++, 'init') in {}) {}
+      for (var k = 'start' in { a: 1 }) {}
+      globalThis.__result = [q, calls, k];
+    `)
+  })
+})
