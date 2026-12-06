@@ -27,7 +27,7 @@ Unsupported dependency-linking cases still produce a compiler error. Host built-
 
 ## ES2015 and earlier
 
-**Summary.** The [pinned Test262 baseline](test262.md) gates the ES2015 script subset of `test/language`: 10,854 files and 20,463 variants, all passing in both `auto` and `full` runtime modes on Node.js 20, 22 and 24. The [module audit](test262.md#es2015-module-audit) passes 274 of 294 ES2015 module files; the other 20 fail in Node's own native execution.
+**Summary.** The [pinned Test262 baseline](test262.md) gates the ES2015 script subset of `test/language`: 10,854 files and 20,463 variants, all passing in both `auto` and `full` runtime modes on Node.js 20, 22 and 24. The [module audit](test262.md#es2015-module-audit) passes 289 of 294 ES2015 module files; the other 5 fail in Node's own native execution.
 
 - **Out of scope by decision:** direct `eval` (rejected at compile time), proper tail calls, and host-provided built-ins.
 - **Explicit differences from native engines:** listed per row below. They include `Function.prototype.toString` of VM functions, the mapped `arguments` tag, and `with` operations that follow the specification where V8 deviates.
