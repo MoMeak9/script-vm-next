@@ -143,6 +143,7 @@ describe('compileSource', () => {
     ['var x = eval("1");', 1, 9],
     ['function f() {\n  var local = 1;\n  return eval("local");\n}', 3, 10],
     ['var r = eval("1", "2");', 1, 9],
+    ['var r = (eval)("1");', 1, 9],
   ])('rejects direct eval at compile time: %s', (source, line, column) => {
     const error = diagnostic(source)
     expect(error).toMatchObject({ code: 'UNSUPPORTED_FEATURE', stage: 'validate', filename: 'editor.js', line, column })
