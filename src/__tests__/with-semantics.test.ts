@@ -100,6 +100,7 @@ describe('with statement identifier resolution', () => {
       with (o) {
         results.push(f(...args), f?.(), f\`template\`, (f)());
         with ({}) { results.push(f(), f(...args), f\`nested\`); }
+        results.push((() => f?.())(), (() => f(...args))());
       }
       with (outer) { with ({}) { with ({ unrelated: 1 }) { results.push(g()); } } }
       function plain() { return this === globalThis; }
