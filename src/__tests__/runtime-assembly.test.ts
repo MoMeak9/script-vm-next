@@ -176,6 +176,17 @@ describe('runtime assembly structure and output size', () => {
     for (const name of omitted as string[]) expect(code, name).not.toMatch(new RegExp(`\\b${name}\\b`))
   })
 
+  it('retains the bitwise NOT dispatch only for programs that use it', () => {
+    const notCase = /case\s+UNARY_OPS\[['"]~['"]\]/
+    const withoutNot = compileSource('var value = 1; globalThis.__result = -value;', { runtime: 'auto' })
+    const withNot = compileSource('var value = 1; globalThis.__result = ~value;', { runtime: 'auto' })
+    expect(withoutNot.artifact.runtimeRequirements.unaryOperators).not.toContain('~')
+    expect(withNot.artifact.runtimeRequirements.unaryOperators).toContain('~')
+    expect(withoutNot.code).not.toMatch(notCase)
+    expect(withNot.code).toMatch(notCase)
+    expect(compileSource(source, { runtime: 'full' }).code).toMatch(notCase)
+  })
+
   it('keeps the complete runtime when full is explicitly requested', () => {
     const { code } = compileSource(source, { runtime: 'full' })
     for (const name of ['executeSync', 'executeAsync', 'executeGenerator', 'executeAsyncGenerator', 'createArguments', 'iteratorStart', 'getTemplateObject']) {

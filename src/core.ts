@@ -27,25 +27,34 @@ export interface CompileSourceOptions {
 export type SourceCompileOptions = CompileSourceOptions
 
 function rejectModules(file: t.File, filename: string): void {
+  const position = (node: t.Node) => ({
+    line: node.loc?.start.line,
+    column: typeof node.loc?.start.column === 'number' ? node.loc.start.column + 1 : undefined,
+  })
   const reject = (node: t.Node, feature: string): never => {
     throw new CompileError(
       `${feature} is not supported by compileSource; use the Node file API for modules.`,
-      {
-        code: 'UNSUPPORTED_MODULE', stage: 'validate', filename,
-        line: node.loc?.start.line,
-        column: typeof node.loc?.start.column === 'number' ? node.loc.start.column + 1 : undefined,
-      }
+      { code: 'UNSUPPORTED_MODULE', stage: 'validate', filename, ...position(node) }
     )
+  }
+  // Static module declarations and import.meta are not part of the Script
+  // grammar, so they are syntax errors rather than unsupported features.
+  const rejectSyntax = (node: t.Node, feature: string): never => {
+    const message = `${feature} is only valid in a module; use the Node file API for modules.`
+    throw new CompileError(message, {
+      code: 'SYNTAX_ERROR', stage: 'parse', filename, ...position(node),
+      cause: Object.assign(new SyntaxError(message), { loc: node.loc?.start }),
+    })
   }
 
   traverse(file, {
-    ImportDeclaration(path) { reject(path.node, 'Static import') },
-    ExportNamedDeclaration(path) { reject(path.node, 'Export') },
-    ExportDefaultDeclaration(path) { reject(path.node, 'Export') },
-    ExportAllDeclaration(path) { reject(path.node, 'Re-export') },
+    ImportDeclaration(path) { rejectSyntax(path.node, 'Static import') },
+    ExportNamedDeclaration(path) { rejectSyntax(path.node, 'Export') },
+    ExportDefaultDeclaration(path) { rejectSyntax(path.node, 'Export') },
+    ExportAllDeclaration(path) { rejectSyntax(path.node, 'Re-export') },
     Import(path) { reject(path.node, 'Dynamic import') },
     MetaProperty(path) {
-      if (path.node.meta.name === 'import') reject(path.node, 'import.meta')
+      if (path.node.meta.name === 'import') rejectSyntax(path.node, 'import.meta')
     },
     ReferencedIdentifier(path) {
       const name = path.node.name

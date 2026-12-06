@@ -302,3 +302,103 @@ describe('spread uses the iterable protocol internally', () => {
     `)
   })
 })
+
+describe('catch parameter destructuring', () => {
+  it('binds object and array patterns with defaults, nesting and rest', () => {
+    expectEquivalent(`
+      var results = [];
+      try { throw { message: 'm', code: 7 }; } catch ({ message, code, missing = 'd' }) { results.push(message, code, missing); }
+      try { throw [1, [2, 3], 4, 5]; } catch ([first, [second], ...rest]) { results.push(first, second, rest); }
+      try { throw { inner: { deep: [9] } }; } catch ({ inner: { deep: [value] } }) { results.push(value); }
+      globalThis.__result = results;
+    `)
+  })
+
+  it('steps and closes iterators and evaluates defaults only for undefined', () => {
+    expectEquivalent(iterable + `
+      var defaults = 0;
+      function fallback() { defaults++; return 'fallback'; }
+      try { throw sequence([undefined, null, 3]); } catch ([a = fallback(), b = fallback()]) { events.push(a, b); }
+      globalThis.__result = [events, defaults];
+    `)
+  })
+
+  it('throws destructuring errors from the catch clause into the surrounding try', () => {
+    expectEquivalent(`
+      var outcome;
+      try {
+        try { throw null; } catch ({ x }) { outcome = 'bound'; }
+      } catch (error) { outcome = error.constructor.name; }
+      globalThis.__result = outcome;
+    `)
+  })
+
+  it('resolves parameter initializers outside the catch block scope', () => {
+    expectEquivalent(`
+      var y = 'outer';
+      var captured;
+      try { throw {}; } catch ({ x = y, read = function () { return x; } }) {
+        let y = 'inner';
+        x = 'changed';
+        captured = [x, read(), y];
+      }
+      globalThis.__result = captured;
+    `)
+  })
+})
+
+describe('for statement lexical initializers', () => {
+  it('accepts patterns without bindings and propagates their iterator errors', () => {
+    expectEquivalent(iterable + `
+      var runs = 0;
+      for (const [,] = sequence([1, 2]); runs < 1; ) runs++;
+      for (const [] = sequence([1]); runs < 2; ) runs++;
+      function emptyObject(value) { for (const {} = value; ; ) return 'entered'; }
+      var results = [emptyObject({}), runs];
+      try { emptyObject(null); } catch (error) { results.push(error.constructor.name); }
+      var thrown = function* () { throw new RangeError('step'); }();
+      try { (function () { for (let [,] = thrown; ; ) return; })(); } catch (error) { results.push(error.constructor.name); }
+      globalThis.__result = [events, results];
+    `)
+  })
+
+  it('copies the iteration environment after initialization and before the first test', () => {
+    expectEquivalent(`
+      var before, test, body, update, run = true;
+      for (let x = 'outside', _ = before = function () { return x; };
+        run && (x = 'inside', test = function () { return x; });
+        update = function () { return x; }) {
+        body = function () { return x; };
+        run = false;
+      }
+      globalThis.__result = [before(), test(), body(), update()];
+    `)
+  })
+})
+
+describe('for-in and for-of head environments', () => {
+  for (const loop of ['of', 'in']) {
+    it(`evaluates the for-${loop} head with its new bindings in TDZ`, () => {
+      expectEquivalent(`
+        var results = [];
+        try { let x = 1; for (const x ${loop} [x]) {} results.push('no error'); } catch (error) { results.push(error.constructor.name); }
+        try { let y = 1; for (let [y] ${loop} { a: [y] }) {} results.push('no error'); } catch (error) { results.push(error.constructor.name); }
+        globalThis.__result = results;
+      `)
+    })
+
+    it(`keeps closures from the for-${loop} head in the TDZ environment`, () => {
+      expectEquivalent(`
+        let x = 'outside';
+        var before = function () { return x; }, head, decl, body;
+        for (let [x, _ = decl = function () { return x; }] ${loop} (head = function () { return typeof x; }, ${loop === 'of' ? "[['inside']]" : "{ inside: 1 }"})) {
+          body = function () { return x; };
+        }
+        var results = [before(), decl(), body()];
+        try { head(); results.push('no error'); } catch (error) { results.push(error.constructor.name); }
+        globalThis.__result = results;
+      `)
+    })
+  }
+})
+

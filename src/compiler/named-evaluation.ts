@@ -17,7 +17,9 @@ export function inferFunctionNames(file: t.File): void {
       let name: string | undefined
       if (t.isVariableDeclarator(parent) && parent.init === node && t.isIdentifier(parent.id)) {
         name = parent.id.name
-      } else if (t.isAssignmentExpression(parent, { operator: '=' }) && parent.right === node && t.isIdentifier(parent.left)) {
+      } else if (t.isAssignmentExpression(parent, { operator: '=' }) && parent.right === node && t.isIdentifier(parent.left) && !parent.left.extra?.parenthesized) {
+        // IsIdentifierRef is false for a parenthesized target such as
+        // `(fn) = function () {}`, so that definition stays anonymous.
         name = parent.left.name
       } else if (t.isAssignmentPattern(parent) && parent.right === node && t.isIdentifier(parent.left)) {
         name = parent.left.name

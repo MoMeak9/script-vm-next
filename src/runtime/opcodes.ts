@@ -68,12 +68,14 @@ export const BINARY_OPS = {
   '??': 25,
 } as const
 
+// Codes are append-only bytecode values; entries are grouped by kind, not sorted by code.
 export const UNARY_OPS = {
   '!': 1,
   '-': 2,
   '+': 3,
   typeof: 4,
   void: 5,
+  '~': 9,
   // Internal operations used to preserve ToNumeric and BigInt update semantics.
   to_numeric: 6,
   '++': 7,

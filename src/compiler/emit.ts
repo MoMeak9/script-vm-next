@@ -22,6 +22,13 @@ class ConstantPool {
   }
 }
 
+// An operator without a code would emit `undefined` and only fail later in
+// artifact validation; reject it where the mapping is missing instead.
+function operatorCode(table: Readonly<Record<string, number>>, operator: string, kind: 'binary' | 'unary'): number {
+  if (!Object.prototype.hasOwnProperty.call(table, operator)) throw new Error(`No bytecode for ${kind} operator '${operator}'`)
+  return table[operator]
+}
+
 export function emitBytecode(program: AllocationResult, format: ProgramArtifact['format'], exportNames: string[], debug = false): ProgramArtifact {
   const pool = new ConstantPool()
   const functions = program.functions.map((fn) => ({
@@ -123,7 +130,7 @@ export function emitBytecode(program: AllocationResult, format: ProgramArtifact[
             instruction.dst,
             instruction.left,
             instruction.right,
-            BINARY_OPS[instruction.operator as keyof typeof BINARY_OPS]
+            operatorCode(BINARY_OPS, instruction.operator, 'binary')
           )
           break
         case 'unary':
@@ -131,7 +138,7 @@ export function emitBytecode(program: AllocationResult, format: ProgramArtifact[
             OPCODES.UNARY,
             instruction.dst,
             instruction.value,
-            UNARY_OPS[instruction.operator as keyof typeof UNARY_OPS]
+            operatorCode(UNARY_OPS, instruction.operator, 'unary')
           )
           break
         case 'abrupt_jump':

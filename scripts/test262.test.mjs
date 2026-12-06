@@ -10,6 +10,7 @@ import { readMetadata, variants } from './test262/metadata.mjs'
 import { executeVariant } from './test262/execute.mjs'
 import { runJobs } from './test262/pool.mjs'
 import { loadCorpus, runtimeModes, summarize } from './test262/run.mjs'
+import { buildAuditReport, classifyDependency, collectAuditJobs, parseAuditArgs, selectAuditCase } from './test262/audit.mjs'
 
 const metadata = (body = '') => readMetadata(`/*---\n${body}\n---*/\n`)
 const compile = source => {
@@ -159,4 +160,63 @@ test('integrity verification fails closed for tampering, unpinned includes, and 
 
 test('reports failures, skips, and timeouts honestly as separate counts', () => {
   assert.deepEqual(summarize([{ path: 'one', status: 'pass' }, { path: 'one', status: 'fail', timeout: true }, { path: 'two', status: 'skip' }]), { files: 2, variants: 3, passed: 1, failed: 1, skipped: 1, timedOut: 1 })
+})
+
+test('audit selects only ES2015 script cases and names every exclusion', () => {
+  const select = (path, body, source = '') => selectAuditCase(path, source, metadata(body))
+  assert.deepEqual(select('test/language/statements/let/a.js', 'features: [let, Symbol.iterator]'), {})
+  assert.deepEqual(select('test/language/expressions/a.js', ''), {})
+  assert.deepEqual(select('test/language/a.js', 'features: [let, async-functions]'), { exclude: 'post-es2015' })
+  assert.deepEqual(select('test/language/a.js', 'features: [tail-call-optimization]'), { exclude: 'out-of-scope' })
+  assert.deepEqual(select('test/language/a.js', 'flags: [async]'), { exclude: 'flag:async' })
+  assert.deepEqual(select('test/language/module-code/a.js', ''), { exclude: 'module' })
+  assert.deepEqual(select('test/language/a.js', 'flags: [module]'), { exclude: 'module' })
+  assert.deepEqual(select('test/language/a.js', '', '$262.createRealm()'), { exclude: 'host-$262' })
+})
+
+test('audit classifies with/eval/Function dependence from the body, not the frontmatter', () => {
+  assert.equal(classifyDependency('/*---\ndescription: with (x) eval(y)\n---*/\nvar a = 1;'), 'core')
+  assert.equal(classifyDependency('with (obj) { x; }'), 'with')
+  assert.equal(classifyDependency('var r = eval("1");'), 'eval')
+  assert.equal(classifyDependency('obj.eval("1"); new Function("return 1")'), 'Function')
+  assert.equal(classifyDependency('var evaluate = 1; obj.Function(1);'), 'core')
+})
+
+test('audit separates native-oracle failures from VM failures by dependency', () => {
+  const dependencies = new Map([['a.js', 'core'], ['b.js', 'with'], ['c.js', 'core']])
+  const report = buildAuditReport({
+    root: '/t', dirs: ['test/language'], revision: 'r', excluded: {}, dependencies, runtimes: ['auto'],
+    results: [
+      { path: 'a.js', runtime: 'auto', status: 'pass' },
+      { path: 'b.js', runtime: 'auto', status: 'fail', engine: 'vm' },
+      { path: 'c.js', runtime: 'auto', status: 'fail', engine: 'native' },
+    ],
+  })
+  assert.deepEqual(report.classification, { vm: { core: 0, eval: 0, with: 1, Function: 0 }, 'native-oracle': 1 })
+  assert.deepEqual(report.results.map(result => result.failure), [null, 'vm', 'native-oracle'])
+  assert.equal(report.runtimeSummaries.auto.failed, 2)
+})
+
+test('audit arguments fail closed and collect jobs from a checkout', () => {
+  const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-audit-'))
+  const write = (path, contents) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), contents) }
+  try {
+    assert.throws(() => parseAuditArgs([]), /Usage/)
+    assert.throws(() => parseAuditArgs([`--root=${root}`]), /Not a Test262 checkout/)
+    write('harness/assert.js', '')
+    write('test/language/a.js', '/*---\nfeatures: [let]\n---*/\nlet a;')
+    write('test/language/b.js', '/*---\nfeatures: [BigInt]\n---*/\n1n;')
+    write('test/language/c_FIXTURE.js', 'export var x;')
+    assert.throws(() => parseAuditArgs([`--root=${root}`, '--runtime=all']), /Usage/)
+    assert.throws(() => parseAuditArgs([`--root=${root}`, `--root=${root}`]), /Duplicate/)
+    assert.throws(() => parseAuditArgs([`--root=${root}`, '--dir=../outside']), /not found/)
+    assert.throws(() => parseAuditArgs([`--root=${root}`, '--workers=0']), /positive/)
+    assert.throws(() => parseAuditArgs([`--root=${root}`, '--verbose']), /Unknown/)
+    const options = parseAuditArgs([`--root=${root}`, '--runtime=auto'])
+    assert.deepEqual([options.dirs, options.runtimes], [['test/language'], ['auto']])
+    const { jobs, excluded, dependencies } = collectAuditJobs(root, options.dirs, options.runtimes)
+    assert.deepEqual(jobs.map(job => [job.path, job.mode, job.runtime]), [['test/language/a.js', 'sloppy', 'auto'], ['test/language/a.js', 'strict', 'auto']])
+    assert.deepEqual(excluded, { 'post-es2015': 1 })
+    assert.equal(dependencies.get('test/language/a.js'), 'core')
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

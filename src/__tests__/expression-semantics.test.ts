@@ -269,3 +269,40 @@ describe('update expression numeric semantics', () => {
     `)
   })
 })
+
+describe('bitwise NOT', () => {
+  it('matches native ToInt32 conversion for numbers and primitives', () => {
+    expectEquivalent(`
+      var inputs = [0, -0, 1, -1, 1.9, -1.9, 2147483647, 2147483648, 4294967301, -4294967297,
+        NaN, Infinity, -Infinity, '12', ' -7 ', '0x10', '', 'abc', true, false, null, undefined];
+      globalThis.__result = inputs.map(function (value) { return [~value, ~~value]; });
+    `)
+  })
+
+  it('converts an object operand exactly once with the number hint', () => {
+    expectEquivalent(`
+      var object = {
+        valueOf: function () { console.log('valueOf'); return 5; },
+        toString: function () { console.log('toString'); return '9'; }
+      };
+      var primitive = {
+        [Symbol.toPrimitive]: function (hint) { console.log('hint', hint); return '-3'; }
+      };
+      globalThis.__result = [~object, ~primitive, ~[], ~[7], ~{}];
+    `)
+  })
+
+  it('supports BigInt operands, including objects that convert to BigInt', () => {
+    expectEquivalent(`
+      var big = { valueOf: function () { console.log('valueOf'); return 41n; } };
+      globalThis.__result = [~0n, ~-1n, ~(2n ** 70n), ~big, typeof ~1n];
+    `)
+  })
+
+  it('throws the native error for Symbol operands after coercion side effects', () => {
+    expectEquivalent(`
+      var object = { valueOf: function () { console.log('valueOf'); return Symbol('s'); } };
+      ~object;
+    `)
+  })
+})

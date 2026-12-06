@@ -242,3 +242,21 @@ describe('anonymous named evaluation', () => {
     `)
   })
 })
+
+describe('NamedEvaluation of assignment targets', () => {
+  it('names anonymous definitions only for unparenthesized identifier targets', () => {
+    expectEquivalent(`
+      var fn, arrow, cls, gen, wrapped;
+      (fn) = function () {};
+      (arrow) = () => {};
+      (cls) = class {};
+      gen = function* () {};
+      wrapped = (function () {});
+      var names = [fn, arrow, cls, gen, wrapped].map(function (value) {
+        var descriptor = Object.getOwnPropertyDescriptor(value, 'name');
+        return descriptor && [descriptor.value, descriptor.writable, descriptor.enumerable, descriptor.configurable];
+      });
+      globalThis.__result = names;
+    `)
+  })
+})

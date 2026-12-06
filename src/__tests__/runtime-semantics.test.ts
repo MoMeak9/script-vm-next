@@ -234,3 +234,65 @@ describe('finally control-flow destinations', () => {
     }
   }
 })
+
+describe('interpreter state isolation from prototype edits', () => {
+  it('keeps registers and bindings independent of Object.prototype index accessors', () => {
+    expectEquivalent(`
+      var log = [];
+      for (var index = 0; index < 8; index++) {
+        Object.defineProperty(Object.prototype, index, {
+          get: function () { log.push('get'); return 'inherited'; },
+          set: function () { log.push('set'); },
+          configurable: true
+        });
+      }
+      function add(a, b) { let c = a + b; const d = c * 2; return [a, b, c, d]; }
+      var result = [add(1, 2), log.length];
+      for (var index = 0; index < 8; index++) delete Object.prototype[index];
+      globalThis.__result = result;
+    `)
+  })
+
+  it('creates arguments objects without consulting inherited callee or index properties', () => {
+    expectEquivalent(`
+      var touched = [];
+      Object.defineProperty(Object.prototype, '0', { get: function () { touched.push('get'); }, set: function () { touched.push('set'); }, configurable: true });
+      Object.defineProperty(Object.prototype, 'callee', { value: 1, writable: false, configurable: true });
+      var args = (function () { return arguments; })(1);
+      var result = [args[0], typeof args.callee, Object.getOwnPropertyDescriptor(args, '0').value, touched];
+      delete Object.prototype[0]; delete Object.prototype.callee;
+      globalThis.__result = result;
+    `)
+  })
+
+  it('defines array literal elements instead of assigning through Array.prototype', () => {
+    expectEquivalent(`
+      var calls = [];
+      Object.defineProperty(Array.prototype, '0', { set: function (value) { calls.push(['set', value]); }, configurable: true });
+      Object.defineProperty(Array.prototype, '1', { get: function () { return 'inherited'; }, configurable: true });
+      var values = [5, 6, , 8];
+      var spread = [...new Set([1, 2])];
+      var nested = [[9]];
+      var result = [values[0], values[1], 2 in values, values.length, spread, nested[0][0], calls];
+      delete Array.prototype[0]; delete Array.prototype[1];
+      globalThis.__result = result;
+    `)
+  })
+
+  it('keeps large frames independent of Array species and prototype-chain proxies', () => {
+    const locals = Array.from({ length: 40 }, (_, index) => `var v${index} = ${index};`).join(' ')
+    expectEquivalent(`
+      var created = [];
+      Object.defineProperty(Array, Symbol.species, { get: function () { return function () { var o = {}; created.push(o); return o; }; }, configurable: true });
+      function big() { ${locals} var secret = 's3cr3t'; return v39; }
+      var result = [big(), created.length];
+      delete Array[Symbol.species];
+      var proto = Object.getPrototypeOf(Array.prototype);
+      Object.setPrototypeOf(Array.prototype, new Proxy(proto, { has: function () { return false; }, set: function () { return true; } }));
+      var literal = [1, 2];
+      Object.setPrototypeOf(Array.prototype, proto);
+      globalThis.__result = result.concat([literal.length, literal[1]]);
+    `)
+  })
+})
+

@@ -69,12 +69,21 @@ describe('compileSource', () => {
     'export const x = 1;',
     'export default 1;',
     'export * from "./dep.js";',
+    'console.log(import.meta.url);',
+  ])('rejects module-only syntax as a script syntax error: %s', source => {
+    const error = diagnostic(source)
+    expect(error).toMatchObject({ code: 'SYNTAX_ERROR', stage: 'parse', filename: 'editor.js', line: 1 })
+    expect(error.column).toBeGreaterThan(0)
+    expect(error.cause).toBeInstanceOf(SyntaxError)
+    expect(error.message).toContain('Node file API')
+  })
+
+  it.each([
     'const dep = require("./dep.js");',
     'module.exports = 1;',
     'exports.x = 1;',
     'const load = require;',
     'import("./dep.js");',
-    'console.log(import.meta.url);',
   ])('rejects unsupported modules with a source position: %s', source => {
     expect(diagnostic(source)).toMatchObject({
       code: 'UNSUPPORTED_MODULE', stage: 'validate', filename: 'editor.js', line: 1,
@@ -109,6 +118,24 @@ describe('compileSource', () => {
       throw new Error('Expected invalid input to fail')
     } catch (error) {
       expect(error).toMatchObject({ name: 'CompileError', code, stage: 'input' })
+    }
+  })
+
+  it.each([
+    ['var r = /a{2,1}/;', 1],
+    ['var ok = 1;\nvar r = /(?<=a)?/;', 2],
+    ['var r = /[b-a]/;', 1],
+    ['var r = /a/gg;', 1],
+    ['var r = /\\u{110000}/u;', 1],
+  ])('rejects an invalid regular expression literal at parse time: %s', (source, line) => {
+    const error = diagnostic(source)
+    expect(error).toMatchObject({ code: 'SYNTAX_ERROR', stage: 'parse', filename: 'editor.js', line })
+    expect(error.cause).toBeInstanceOf(SyntaxError)
+  })
+
+  it('accepts valid ES2015 and later regular expression literals', () => {
+    for (const source of ['/a{1,2}/', '/[a-z]+/gi', '/\\u{1F600}/u', '/^x/y', '/(?<name>a)\\k<name>/', '/(?<=a)b/', '/./s', '/[\\]]/', '/a\\/b/']) {
+      expect(() => compileSource(`var r = ${source};`), source).not.toThrow()
     }
   })
 

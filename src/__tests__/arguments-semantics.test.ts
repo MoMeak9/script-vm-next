@@ -271,3 +271,24 @@ it('preserves source argument semantics when output runs as a native ESM module'
     fs.rmSync(directory, { recursive: true, force: true })
   }
 })
+
+describe('arguments bindings next to parameter expressions', () => {
+  it('keeps the arguments object visible to defaults when the body declares arguments', () => {
+    expectEquivalent(`
+      var results = [];
+      function withFunction(x = arguments) { function arguments() {} return [typeof x, x.length, typeof arguments]; }
+      function withLet(x = arguments) { let arguments = 'body'; return [typeof x, x.length, arguments]; }
+      function withVar(x = arguments) { var arguments; return [typeof x, typeof arguments, arguments === x]; }
+      globalThis.__result = [withFunction(), withLet(), withVar()];
+    `)
+  })
+
+  it('reports that sloppy arguments and other declarative bindings cannot be deleted', () => {
+    expectEquivalent(`
+      function f(a) { var v = 1; let l = 2; return [delete arguments, delete a, delete v, delete l, typeof arguments, a, v, l]; }
+      var caught;
+      try { throw 'e'; } catch (e) { caught = [delete e, e]; }
+      globalThis.__result = [f(1), caught];
+    `)
+  })
+})

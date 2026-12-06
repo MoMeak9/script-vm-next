@@ -37,28 +37,37 @@ export function normalizeFunctionParameters(path: NodePath<t.Function>): void {
     preserveDefaultName(parameter)
     for (const name of Object.keys(t.getBindingIdentifiers(parameter))) parameterNames.add(name)
   }
-  const bodyBindings = new Map<string, { function: boolean }>()
-  const remember = (name: string, isFunction: boolean, declarationPath: NodePath) => {
+  // `function` bindings take their initial value from the declaration and
+  // lexical ones start uninitialized; only plain `var` copies the parameter value.
+  type BodyBinding = { function: boolean; lexical: boolean }
+  const bodyBindings = new Map<string, BodyBinding>()
+  const remember = (name: string, kind: 'function' | 'lexical' | 'var', declarationPath: NodePath) => {
     const binding = path.scope.getBinding(name)
     const declarationBinding = declarationPath.scope.getBinding(name)
     if (!binding || binding.scope !== path.scope || declarationBinding?.identifier !== binding.identifier) return
     const previous = bodyBindings.get(name)
-    bodyBindings.set(name, { function: isFunction || Boolean(previous?.function) })
+    bodyBindings.set(name, {
+      function: kind === 'function' || Boolean(previous?.function),
+      lexical: kind === 'lexical' || Boolean(previous?.lexical),
+    })
   }
   path.get('body').traverse({
     Function(innerPath) {
+      // A declaration's own scope does not resolve `arguments` to the outer
+      // binding, so look its name up where it is declared.
       if (innerPath.isFunctionDeclaration() && innerPath.node.id) {
-        remember(innerPath.node.id.name, true, innerPath)
+        remember(innerPath.node.id.name, 'function', innerPath.parentPath)
       }
       innerPath.skip()
     },
     Class(innerPath) {
-      if (innerPath.isClassDeclaration() && innerPath.node.id) remember(innerPath.node.id.name, false, innerPath)
+      if (innerPath.isClassDeclaration() && innerPath.node.id) remember(innerPath.node.id.name, 'lexical', innerPath)
       innerPath.skip()
     },
     VariableDeclaration(innerPath) {
+      const kind = innerPath.node.kind === 'var' ? 'var' : 'lexical'
       for (const declaration of innerPath.node.declarations) {
-        for (const name of Object.keys(t.getBindingIdentifiers(declaration.id))) remember(name, false, innerPath)
+        for (const name of Object.keys(t.getBindingIdentifiers(declaration.id))) remember(name, kind, innerPath)
       }
     },
   })
@@ -72,9 +81,13 @@ export function normalizeFunctionParameters(path: NodePath<t.Function>): void {
     path.get('body').traverse({
       'FunctionDeclaration|ClassDeclaration'(innerPath) {
         const declaration = innerPath.node as t.FunctionDeclaration | t.ClassDeclaration
+        const declarationScope = innerPath.isFunctionDeclaration() ? innerPath.parentPath.scope : innerPath.scope
         if (declaration.id?.name === name &&
-            innerPath.scope.getBinding(name)?.identifier === originalBinding?.identifier) {
+            declarationScope.getBinding(name)?.identifier === originalBinding?.identifier) {
           declaration.extra = { ...declaration.extra, vmFunctionName: name }
+          // The Identifier visitor resolves a function's own name inside the
+          // function scope, where `arguments` is not this binding.
+          if (innerPath.isFunctionDeclaration()) declaration.id.name = internal.name
         }
       },
       ObjectProperty(innerPath) {
@@ -93,7 +106,7 @@ export function normalizeFunctionParameters(path: NodePath<t.Function>): void {
         }
       },
     })
-    if ((parameterNames.has(name) || name === 'arguments' && !t.isArrowFunctionExpression(node)) && !binding.function) {
+    if ((parameterNames.has(name) || name === 'arguments' && !t.isArrowFunctionExpression(node)) && !binding.function && !binding.lexical) {
       bodyCopies.push(t.variableDeclaration('var', [
         t.variableDeclarator(t.cloneNode(internal), t.identifier(name)),
       ]))

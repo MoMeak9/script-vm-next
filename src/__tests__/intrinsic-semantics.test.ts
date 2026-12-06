@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
 import * as vm from 'node:vm'
 import { compileSource } from '../core'
 import { describe, expect, it } from 'vitest'
 import { compileProgram } from '../compiler/core-pipeline'
 import { parseSource } from '../compiler/frontend'
 import { expectEquivalent } from './differential'
+import { runNodeProgram } from './helpers'
 
 const poison = `function poisoned() { throw new RangeError('replaced public method'); }`
 
@@ -168,10 +168,7 @@ for (const format of ['iife', 'cjs', 'esm'] as const) {
       } finally { Reflect.apply = savedApply; Object.defineProperty = savedDefine; }
     `
     const code = compileProgram(parseSource(source, 'script'), { format }).code
-    const output = execFileSync(process.execPath, [
-      '--input-type=' + (format === 'esm' ? 'module' : 'commonjs'), '-e',
-      code + '\nconsole.log(JSON.stringify(globalThis.__result));',
-    ], { encoding: 'utf8', timeout: 5000 })
+    const output = runNodeProgram(code + '\nconsole.log(JSON.stringify(globalThis.__result));', format)
     expect(JSON.parse(output)).toBe(7)
   })
 }

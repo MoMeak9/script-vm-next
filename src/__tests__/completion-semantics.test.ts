@@ -297,3 +297,35 @@ describe('delegated iterator result forwarding', () => {
     `)
   })
 })
+
+describe('generator object prototypes', () => {
+  it('uses the current prototype property and falls back for non-objects', () => {
+    expectEquivalent(`
+      function* gen() { yield 1; }
+      var GeneratorPrototype = Object.getPrototypeOf(function* () {}).prototype;
+      var custom = { marker: 'custom' };
+      gen.prototype = custom;
+      var results = [Object.getPrototypeOf(gen()) === custom, gen().marker];
+      gen.prototype = null;
+      results.push(Object.getPrototypeOf(gen()) === GeneratorPrototype);
+      gen.prototype = 1;
+      results.push(Object.getPrototypeOf(gen()) === GeneratorPrototype, gen().next().value);
+      globalThis.__result = results;
+    `)
+  })
+
+  it('applies the same fallback to async generators', async () => {
+    await equivalentAsync(`
+      async function* gen() { yield 1; }
+      var AsyncGeneratorPrototype = Object.getPrototypeOf(async function* () {}).prototype;
+      var custom = { marker: 'custom' };
+      globalThis.__result = (async function () {
+        gen.prototype = custom;
+        var results = [Object.getPrototypeOf(gen()) === custom];
+        gen.prototype = undefined;
+        results.push(Object.getPrototypeOf(gen()) === AsyncGeneratorPrototype, (await gen().next()).value);
+        return results;
+      })();
+    `)
+  })
+})
