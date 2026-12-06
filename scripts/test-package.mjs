@@ -177,7 +177,7 @@ try {
   await writeFile(path.join(consumer, 'compile-module.mjs'), `
     import assert from 'node:assert/strict';
     import { writeFileSync } from 'node:fs';
-    import { compileModule } from '@momeak/script-vm-next';
+    import { compileModule, createSharedRuntime } from '@momeak/script-vm-next';
     writeFileSync('module-dep.mjs', 'export let n = 1; export function inc() { n++; }');
     writeFileSync('module-output.mjs', compileModule(
       "export * from './module-dep.mjs'; export const own = 'own';", { filename: 'virtual/missing.mjs' }).code);
@@ -185,6 +185,11 @@ try {
     assert.equal(module.own, 'own');
     module.inc();
     assert.equal(module.n, 2);
+    const shared = compileModule('export const sum = [1, 2].reduce((a, b) => a + b);',
+      { filename: 'shared.mjs', sharedRuntime: 'import', runtimeImport: './shared-runtime.mjs' });
+    writeFileSync('shared-runtime.mjs', createSharedRuntime({ runtime: 'auto', requirements: [shared.artifact.runtimeRequirements] }).code);
+    writeFileSync('shared.mjs', shared.code);
+    assert.equal((await import('./shared.mjs')).sum, 3);
   `)
   await run(process.execPath, ['compile-module.mjs'])
   await run(process.execPath, ['vite-plugin.mjs'])
