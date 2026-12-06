@@ -381,7 +381,7 @@ describe('host global lexical bindings', () => {
       try { hostConst = 3; } catch (error) { results.push(error.constructor.name); }
       try { undeclared; } catch (error) { results.push(error.constructor.name); }
       implicitGlobal = 7;
-      results.push(globalThis.implicitGlobal, Object.getOwnPropertyDescriptor(globalThis, 'hostLet'));
+      results.push(globalThis.implicitGlobal, Object.getOwnPropertyDescriptor(globalThis, 'hostLet'), delete hostLet, delete hostConst, typeof hostLet);
       globalThis.__result = results;
     `
     expect(observe(source, true)).toEqual(observe(source, false))
@@ -411,7 +411,7 @@ describe('VM function source text', () => {
     `).code, context)
     for (const text of context.__result as string[]) {
       expect(text).not.toMatch(/execute(Sync|Async|Generator)|functionId|parentEnv|argumentValues|prepareGenerator/)
-      expect(text).toMatch(/\brun\(this, arguments/)
+      expect(text).toMatch(/\bentry\(this, arguments/)
     }
   })
 })

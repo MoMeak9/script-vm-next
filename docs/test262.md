@@ -117,7 +117,7 @@ With the default worker count (one fewer than the CPU count), a few regular-expr
 
 `pnpm test:test262:modules --root=<checkout> [--out=report.json] [--workers=N]` audits the `module`-flagged ES2015 cases in `module-code/`, `import/` and `export/` the same non-gating way. Each case is imported natively first as the oracle, then compiled through the Node file API to a bundled ES module and imported in a separate Node process with the Test262 harness loaded as global scripts.
 
-Parse and early negatives must fail compilation at the parse stage with the expected error. Resolution negatives must fail at the parse or bundle stage. Runtime negatives must throw an error whose constructor has the expected name; this is weaker than the script runner's identity check because the oracle and the program run in separate processes. Async module tests are excluded. The report defaults to `artifacts/test262/module-audit.json`.
+The module directories are first copied under a temporary `"type": "module"` package. Upstream cases are `.js` files that Node would otherwise load as CommonJS when they contain no `import` or `export`. With the copy, both the oracle and the bundler treat every case and fixture as an ES module. For the VM, parse and early negatives must fail compilation at the parse stage with the expected error, and resolution negatives at the parse or bundle stage; an error raised only when the output runs does not count. Runtime negatives must throw an error whose constructor has the expected name; this is weaker than the script runner's identity check because the oracle and the program run in separate processes. Async module tests are excluded. The report defaults to `artifacts/test262/module-audit.json`.
 
 ## Updating the corpus
 
