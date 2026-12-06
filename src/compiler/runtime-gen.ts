@@ -3,6 +3,7 @@ import { BINARY_OPS, OPCODES, UNARY_OPS } from '../runtime/opcodes'
 import { iteratorRuntimeSource } from './iterator-runtime'
 import { classRuntimeSource } from './class-runtime'
 import { templateRuntimeSource } from './template-runtime'
+import { withRuntimeSource } from './with-runtime'
 import { objectRuntimeSource } from './object-runtime'
 import { analyzeRuntimeRequirements } from './runtime-requirements'
 import { assembleRuntimeSource } from './runtime-assembly'
@@ -127,6 +128,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
   ${iteratorRuntimeSource}
   ${classRuntimeSource}
   ${templateRuntimeSource}
+  ${withRuntimeSource}
   ${objectRuntimeSource}
   function toTemplateString(value) { return \`\${value}\`; }
   function readGlobal(name) {
@@ -152,6 +154,17 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       case '@script-vm/intrinsic/Apply': return iteratorIntrinsicApply;
       case '@script-vm/intrinsic/Construct': return iteratorIntrinsicConstruct;
       case '@script-vm/intrinsic/GetTemplateObject': return getTemplateObject;
+      case '@script-vm/intrinsic/WithObject': return withObject;
+      case '@script-vm/intrinsic/WithReference': return withReference;
+      case '@script-vm/intrinsic/WithRead': return withRead;
+      case '@script-vm/intrinsic/WithPut': return withPut;
+      case '@script-vm/intrinsic/WithGet': return withGet;
+      case '@script-vm/intrinsic/WithTypeof': return withTypeof;
+      case '@script-vm/intrinsic/WithUpdate': return withUpdate;
+      case '@script-vm/intrinsic/WithCallee': return withCallee;
+      case '@script-vm/intrinsic/WithCalleeOf': return withCalleeOf;
+      case '@script-vm/intrinsic/WithInvoke': return withInvoke;
+      case '@script-vm/intrinsic/WithDelete': return withDelete;
       case '@script-vm/intrinsic/ToString': return toTemplateString;
       case '@script-vm/intrinsic/ObjectDefineData': return objectDefineData;
       case '@script-vm/intrinsic/ObjectDefineMethod': return objectDefineMethod;

@@ -1,7 +1,7 @@
 import type * as t from '@babel/types'
 import { CompileError, compileStep } from './diagnostics'
 import { emitBytecode } from './emit'
-import { normalizeAst, parseSource } from './frontend'
+import { findDirectEval, normalizeAst, parseSource } from './frontend'
 import { lowerToIR } from './lowering'
 import { packArtifact } from './pack'
 import { allocateRegisters } from './regalloc'
@@ -29,12 +29,26 @@ export function resolveRuntimeMode(runtime: unknown, filename?: string): Runtime
   return runtime
 }
 
+function rejectDirectEval(file: t.File, filename?: string): void {
+  const call = compileStep('validate', filename, () => findDirectEval(file))
+  if (!call) return
+  throw new CompileError(
+    'Direct eval is not supported: evaluated code cannot access the VM\'s bindings. Use indirect eval ((0, eval)(code)) for global code.',
+    {
+      code: 'UNSUPPORTED_FEATURE', stage: 'validate', filename,
+      line: call.loc?.start.line,
+      column: typeof call.loc?.start.column === 'number' ? call.loc.start.column + 1 : undefined,
+    }
+  )
+}
+
 /** Shared, filesystem-free compiler pipeline used after module resolution. */
 export function compileProgram(source: string | t.File, options: ProgramCompileOptions): CompiledOutput {
   const { filename, format } = options
   const parsed = typeof source === 'string'
     ? compileStep('parse', filename, () => parseSource(source, format === 'esm' ? 'module' : 'script'))
     : source
+  rejectDirectEval(parsed, filename)
   const file = compileStep('normalize', filename, () => normalizeAst(parsed))
   const lowered = compileStep('lower', filename, () => lowerToIR(file, options.exportsIdentifier))
   const allocated = compileStep('allocate', filename, () => allocateRegisters(lowered))

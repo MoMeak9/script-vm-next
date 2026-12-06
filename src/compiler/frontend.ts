@@ -1,5 +1,6 @@
 import * as parser from '@babel/parser'
 import traverseModule from '@babel/traverse'
+import type { NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 import { normalizeFunctionParameters } from './parameter-normalization'
 import { inferFunctionNames } from './named-evaluation'
@@ -28,6 +29,22 @@ export function parseSource(source: string, sourceType: 'module' | 'script' | 'u
   })
   validateRegExpLiterals(file)
   return file
+}
+
+/** A direct eval would run host-evaluated code that cannot see VM bindings,
+ * so it is rejected instead of compiled. An unshadowed `eval(...)` or `(eval)(...)`
+ * call is direct; `(0, eval)(...)`, `eval?.(...)` and member calls are indirect. */
+export function findDirectEval(file: t.File): t.CallExpression | undefined {
+  let found: t.CallExpression | undefined
+  traverse(file, {
+    CallExpression(path) {
+      if (t.isIdentifier(path.node.callee, { name: 'eval' }) && !path.scope.getBinding('eval')) {
+        found = path.node
+        path.stop()
+      }
+    },
+  })
+  return found
 }
 
 // Babel does not check regular expression patterns. Pattern and flag errors
@@ -1409,6 +1426,168 @@ function evaluateInHeadTdz(left: t.ForOfStatement['left'], right: t.Expression, 
   }
 }
 
+function isStrictCode(path: NodePath): boolean {
+  for (let current: NodePath | null = path; current; current = current.parentPath) {
+    const node = current.node
+    if (t.isFunction(node) && t.isBlockStatement(node.body) && node.body.directives.some(directive => directive.value.value === 'use strict')) return true
+    if (t.isClass(node)) return true
+    if (t.isProgram(node)) return node.sourceType === 'module' || node.directives.some(directive => directive.value.value === 'use strict')
+  }
+  return false
+}
+
+/** Before other passes rewrite calls (spread arguments, optional calls), turn
+ * each call whose identifier callee may resolve through an enclosing `with`
+ * into an invocation of a callee record, so the with object can be supplied as
+ * the receiver. `WithCalleeOf(f)` marks the reference; the `with` lowering
+ * replaces it, and an unresolved marker evaluates to `f` with no receiver. */
+function markWithCallees(file: t.File, nextId: () => string) {
+  const insideInnermostWith = (path: NodePath, scope: any) => {
+    const withPath = path.findParent(parent => parent.isWithStatement()) as NodePath<t.WithStatement> | null
+    if (!withPath) return null
+    const body = withPath.get('body')
+    for (let current = scope; current; current = current.parent) if (current.path === body || current.path.isDescendant(body)) return true
+    return false
+  }
+  const candidate = (path: NodePath, callee: t.Node): callee is t.Identifier => {
+    if (!t.isIdentifier(callee) || callee.name.startsWith('@') || !callee.loc || callee.name === 'arguments') return false
+    return insideInnermostWith(path, path.scope.getBinding(callee.name)?.scope) === false
+  }
+  const record = (callee: t.Identifier) => iteratorIntrinsic('WithCalleeOf', [callee])
+  traverse(file, {
+    CallExpression(path) {
+      if (!path.findParent(parent => parent.isWithStatement()) || !candidate(path, path.node.callee)) return
+      path.replaceWith(iteratorIntrinsic('WithInvoke', [record(path.node.callee as t.Identifier), ...(path.node.arguments as t.Expression[])]))
+    },
+    OptionalCallExpression(path) {
+      const { node, parentPath } = path
+      // Only a complete `f?.(...)` chain is rewritten; longer chains keep their
+      // short-circuit handling (and an undefined receiver).
+      if (!node.optional || parentPath.isOptionalMemberExpression() || parentPath.isOptionalCallExpression()) return
+      if (!path.findParent(parent => parent.isWithStatement()) || !candidate(path, node.callee)) return
+      const target = t.identifier(nextId())
+      // Replace before declaring the temporary: declaring it can turn a concise
+      // arrow body into a block, which would leave this path detached.
+      const [replaced] = path.replaceWith(t.sequenceExpression([
+        t.assignmentExpression('=', t.cloneNode(target), record(node.callee as t.Identifier)),
+        t.conditionalExpression(
+          t.binaryExpression('==', t.memberExpression(t.cloneNode(target), t.identifier('callee')), t.nullLiteral()),
+          t.unaryExpression('void', t.numericLiteral(0)),
+          iteratorIntrinsic('WithInvoke', [t.cloneNode(target), ...(node.arguments as t.Expression[])])),
+      ]))
+      declareTempBindings(replaced, [target])
+    },
+  })
+}
+
+/** Lower `with (object) body` to a block that binds ToObject(object) and routes
+ * every identifier reference resolving outside the statement through Object
+ * Environment Record helpers. Each helper receives a callback that performs the
+ * static operation on the identifier alone, used when the object lacks the
+ * binding; right-hand sides and arguments stay in place. Inner statements are
+ * lowered first, so their fallbacks are rewritten again by enclosing ones. */
+function desugarWithStatements(file: t.File, nextId: () => string, sourceName: (name: string) => string | undefined) {
+  traverse(file, { Program(path) { path.scope.crawl() } })
+  traverse(file, {
+    WithStatement: { exit(path) {
+      const object = t.identifier(nextId())
+      // A statement body such as `with (o) var x = 1;` is traversed as a block
+      // so its own declaration is rewritten along with nested ones.
+      if (!t.isBlockStatement(path.node.body)) path.get('body').replaceWith(t.blockStatement([path.node.body]))
+      const body = path.get('body')
+      const insideBody = (scope: any) => {
+        for (let current = scope; current; current = current.parent) if (current.path === body || current.path.isDescendant(body)) return true
+        return false
+      }
+      // `var` initializers are assignments through the object environment.
+      body.traverse({
+        Function(inner) { inner.skip() },
+        VariableDeclaration(declarationPath) {
+          if (declarationPath.node.kind !== 'var' || !declarationPath.node.declarations.some(declaration => declaration.init)) return
+          const assignments = declarationPath.node.declarations.filter(declaration => declaration.init)
+            .map(declaration => t.assignmentExpression('=', t.cloneNode(declaration.id as t.Identifier), declaration.init!))
+          const declaration = t.variableDeclaration('var', declarationPath.node.declarations.map(declarator => t.variableDeclarator(declarator.id)))
+          if (declarationPath.parentPath.isForStatement() && declarationPath.key === 'init') {
+            declarationPath.parentPath.insertBefore(declaration)
+            declarationPath.replaceWith(assignments.length === 1 ? assignments[0] : t.sequenceExpression(assignments))
+          } else {
+            declarationPath.replaceWithMultiple([declaration, ...assignments.map(assignment => t.expressionStatement(assignment))])
+          }
+        },
+      })
+      body.scope.crawl()
+      const references: NodePath<t.Identifier>[] = []
+      body.traverse({
+        Identifier(identifierPath) {
+          const { node, parent } = identifierPath
+          const isWrite = (t.isAssignmentExpression(parent) && parent.left === node) || t.isUpdateExpression(parent)
+          if (!isWrite && !identifierPath.isReferencedIdentifier()) return
+          // Compiler-generated identifiers (such as an inserted `undefined`) have
+          // no source location and never resolve through the with object.
+          if (node.name.startsWith('@') || node.extra?.vmIntrinsicArguments || !node.loc) return
+          const name = (node.extra?.vmSourceName as string | undefined) ?? sourceName(node.name)
+          if (name === undefined || name === 'arguments') return
+          const binding = identifierPath.scope.getBinding(node.name)
+          if (binding && insideBody(binding.scope)) return
+          references.push(identifierPath)
+        },
+      })
+      // Pre-order collection reversed rewrites nested references before the
+      // expressions that contain them, so no collected path goes stale.
+      for (const identifierPath of references.reverse()) {
+        const { node, parentPath } = identifierPath
+        const name = t.stringLiteral(((node.extra?.vmSourceName as string | undefined) ?? sourceName(node.name))!)
+        const strict = t.booleanLiteral(isStrictCode(identifierPath))
+        const self = () => t.cloneNode(node)
+        const read = () => t.functionExpression(null, [], t.blockStatement([t.returnStatement(self())]))
+        const write = () => {
+          const value = t.identifier(nextId())
+          return t.functionExpression(null, [value], t.blockStatement([t.expressionStatement(t.assignmentExpression('=', self(), t.cloneNode(value)))]))
+        }
+        // A callee record keeps the receiver of whichever environment resolves
+        // the name, including an enclosing with statement's object.
+        const calleeRecord = () => iteratorIntrinsic('WithCallee', [t.cloneNode(object), name, strict,
+          t.functionExpression(null, [], t.blockStatement([t.returnStatement(iteratorIntrinsic('WithCalleeOf', [self()]))]))])
+        const parent = parentPath!.node
+        if (t.isAssignmentExpression(parent) && parent.left === node) {
+          const call = (intrinsic: string, args: t.Expression[]) => iteratorIntrinsic(intrinsic, args)
+          if (parent.operator === '=') {
+            parentPath!.replaceWith(call('WithPut', [call('WithReference', [t.cloneNode(object), name]), parent.right, strict, write()]))
+          } else {
+            const reference = t.identifier(nextId())
+            declareTempBindings(identifierPath, [reference])
+            const resolve = t.assignmentExpression('=', t.cloneNode(reference), call('WithReference', [t.cloneNode(object), name]))
+            const operator = parent.operator.slice(0, -1)
+            // Resolve once, read the current value, then evaluate the right-hand side.
+            parentPath!.replaceWith(['&&', '||', '??'].includes(operator)
+              ? t.logicalExpression(operator as '&&' | '||' | '??', call('WithRead', [resolve, strict, read()]), call('WithPut', [t.cloneNode(reference), parent.right, strict, write()]))
+              : call('WithPut', [resolve, t.binaryExpression(operator as t.BinaryExpression['operator'], call('WithRead', [t.cloneNode(reference), strict, read()]), parent.right), strict, write()]))
+          }
+        } else if (t.isUpdateExpression(parent)) {
+          parentPath!.replaceWith(iteratorIntrinsic('WithUpdate', [t.cloneNode(object), name, strict, read(), write(),
+            t.booleanLiteral(parent.operator === '++'), t.booleanLiteral(parent.prefix)]))
+        } else if (t.isCallExpression(parent) && t.isIdentifier(parent.callee, { name: '@script-vm/intrinsic/WithCalleeOf' })) {
+          parentPath!.replaceWith(calleeRecord())
+        } else if (t.isCallExpression(parent) && parent.callee === node) {
+          parentPath!.replaceWith(iteratorIntrinsic('WithInvoke', [calleeRecord(), ...(parent.arguments as t.Expression[])]))
+        } else if (t.isUnaryExpression(parent, { operator: 'typeof' })) {
+          parentPath!.replaceWith(iteratorIntrinsic('WithTypeof', [t.cloneNode(object), name, strict,
+            t.functionExpression(null, [], t.blockStatement([t.returnStatement(t.unaryExpression('typeof', self()))]))]))
+        } else if (t.isUnaryExpression(parent, { operator: 'delete' })) {
+          parentPath!.replaceWith(iteratorIntrinsic('WithDelete', [t.cloneNode(object), name,
+            t.functionExpression(null, [], t.blockStatement([t.returnStatement(t.unaryExpression('delete', self()))]))]))
+        } else {
+          identifierPath.replaceWith(iteratorIntrinsic('WithGet', [t.cloneNode(object), name, strict, read()]))
+        }
+      }
+      path.replaceWith(t.blockStatement([
+        t.variableDeclaration('const', [t.variableDeclarator(object, iteratorIntrinsic('WithObject', [path.node.object]))]),
+        path.node.body,
+      ]))
+    } },
+  })
+}
+
 export function normalizeAst(file: t.File): t.File {
   // Pass 1: Desugar destructuring, spread/rest, for-of/for-in/for-await-of, object methods, optional chaining, function params
   let desugarCounter = 0
@@ -1426,6 +1605,11 @@ export function normalizeAst(file: t.File): t.File {
   // Normalize parameters before object/class visitors move their method bodies.
   traverse(file, { Function: normalizeFunctionParameters })
   traverse(file, { Identifier(path) { reservedNames.add(path.node.name) } })
+  markWithCallees(file, nextId)
+  // Names present before desugaring are user bindings; later nextId() names
+  // are compiler temporaries unless recorded here as a renamed source binding.
+  const userNames = new Set(reservedNames)
+  const sourceNames = new Map<string, string>()
 
   // Computed property NamedEvaluation receives the already coerced key. Set
   // the class name during its definition so static members can observe or
@@ -1866,10 +2050,12 @@ export function normalizeAst(file: t.File): t.File {
     CatchClause(path) {
       if (path.node.param && t.isIdentifier(path.node.param)) {
         const nextName = nextId()
+        sourceNames.set(nextName, path.node.param.name)
         path.scope.rename(path.node.param.name, nextName)
       }
     },
   })
 
+  desugarWithStatements(file, nextId, name => sourceNames.get(name) ?? (userNames.has(name) ? name : undefined))
   return file
 }
