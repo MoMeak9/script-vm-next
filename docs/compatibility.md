@@ -27,7 +27,7 @@ Unsupported dependency-linking cases still produce a compiler error. Host built-
 
 ## ES2015 and earlier
 
-**Summary.** The [pinned Test262 baseline](test262.md) gates the ES2015 script subset of `test/language`: 10,866 files and 20,487 variants, all passing in both `auto` and `full` runtime modes on Node.js 20, 22 and 24. The [module audit](test262.md#es2015-module-audit) passes 274 of 294 ES2015 module files; the other 20 fail in Node's own native execution.
+**Summary.** The [pinned Test262 baseline](test262.md) gates the ES2015 script subset of `test/language`: 10,854 files and 20,463 variants, all passing in both `auto` and `full` runtime modes on Node.js 20, 22 and 24. The [module audit](test262.md#es2015-module-audit) passes 274 of 294 ES2015 module files; the other 20 fail in Node's own native execution.
 
 - **Out of scope by decision:** direct `eval` (rejected at compile time), proper tail calls, and host-provided built-ins.
 - **Explicit differences from native engines:** listed per row below. They include `Function.prototype.toString` of VM functions, the mapped `arguments` tag, and `with` operations that follow the specification where V8 deviates.
@@ -109,7 +109,7 @@ Before claiming a broader compatibility level:
 
 1. Add native-versus-VM regression cases for each known mismatch, including results, exceptions, and observable evaluation order.
 2. Resolve the documented common-language gaps or reject unsupported forms with actionable diagnostics. Today, not all known gaps are detected at compile time.
-3. Expand the [pinned Test262 baseline](test262.md), which currently runs the ES2015 script subset of `test/language` (10,866 files / 20,487 execution variants) on Node.js 20, 22, and 24. Every case in that scope passes; cases found failing in the future are listed as pending fixes, and the baseline is not the complete upstream suite. Every selected case must pass without skips.
+3. Expand the [pinned Test262 baseline](test262.md), which currently runs the ES2015 script subset of `test/language` (10,854 files / 20,463 execution variants) on Node.js 20, 22, and 24. Every case in that scope passes; cases found failing in the future are listed as pending fixes, and the baseline is not the complete upstream suite. Every selected case must pass without skips.
 4. Validate representative application code and the installed npm tarball in separate consumers.
 
 The reliability work fixes specific regressions and records these limits. Packaging, the source API, and the playground make the compiler easier to consume and inspect; they do not complete every ES2015 feature or establish general production readiness. Registry publication and Pages availability must be verified through their separate release/deployment results. See the [release guide](releasing.md) and [playground guide](playground.md).

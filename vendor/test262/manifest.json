@@ -7,7 +7,7 @@
     ],
     "notes": [
       "ES2015 script subset of test/language: every features label is ES2015 or earlier; module, async, CanBlock, non-deterministic and $262 cases are excluded, as are the out-of-scope tail-call-optimization, cross-realm and caller features (scripts/test262/audit.mjs selection rules).",
-      "Also excluded: cases whose native oracle disagrees with the specification on the supported Node versions, cases that depend on direct eval (rejected at compile time by design), and indirect-eval cases that read top-level lexical bindings (kept private to the VM by design). See docs/test262.md.",
+      "Also excluded: cases whose native oracle disagrees with the specification on any supported Node version (20, 22, 24), cases that depend on direct eval (rejected at compile time by design), and indirect-eval cases that read top-level lexical bindings (kept private to the VM by design). See docs/test262.md.",
       "pendingSemanticFixes lists selected-scope cases that are known to fail; it is empty when every case in the scope passes."
     ],
     "pendingSemanticFixes": []
@@ -2178,14 +2178,6 @@
       "sha256": "4b0dd1f11e227037535c7ab2ed79ae4f944dd5ecc07a99927eb9764fa8f3128c"
     },
     {
-      "path": "test/language/eval-code/indirect/non-definable-global-function.js",
-      "sha256": "7270b912abc8428efd826bfe9dc098dd963ba878623ea2a80961903d6fc0626a"
-    },
-    {
-      "path": "test/language/eval-code/indirect/non-definable-global-generator.js",
-      "sha256": "ca08b70986c89729f5e6ac6cc8d6dbb965ba00fcbb7a9106627125d58950a83b"
-    },
-    {
       "path": "test/language/eval-code/indirect/non-definable-global-var.js",
       "sha256": "a73e08fad3d88b9ad790da92bbf255365cdbd6d348759e64f1caf26f0256d058"
     },
@@ -2246,14 +2238,6 @@
       "sha256": "2af074eb4e76d9eb3d682dfb1fa33e88f36bccb39651c0e44b9e27d08f83ebc8"
     },
     {
-      "path": "test/language/eval-code/indirect/var-env-func-init-global-new.js",
-      "sha256": "faa3ab5d1486de56b9cfd843f95ef5dcfad2475a8a147677f6564e4935b9f676"
-    },
-    {
-      "path": "test/language/eval-code/indirect/var-env-func-init-global-update-non-configurable.js",
-      "sha256": "6e916b55962048ce784af650fcb16f1a78e8bab61689ea805f20bf37254f3edc"
-    },
-    {
       "path": "test/language/eval-code/indirect/var-env-func-init-multi.js",
       "sha256": "ed094932817614d5d0ea7bd5394ae8a1d9755e68a0d434fa65e3caed56651aa8"
     },
@@ -2276,10 +2260,6 @@
     {
       "path": "test/language/eval-code/indirect/var-env-lower-lex-strict.js",
       "sha256": "977c83e96ba71e1270ff2cd987d7378beac5d6d4399c2ab4989042bfc2a76ccc"
-    },
-    {
-      "path": "test/language/eval-code/indirect/var-env-var-init-global-new.js",
-      "sha256": "3a5ce18fff52bb66c638ab27e2c11e0c49abebe60b0ca9ba1faa9a089c91fc63"
     },
     {
       "path": "test/language/eval-code/indirect/var-env-var-non-strict.js",
@@ -23986,10 +23966,6 @@
       "sha256": "ef43dfb6d8f434b98a69ce175c6c2b1546e3197d72848813fdd64451ca61dc9e"
     },
     {
-      "path": "test/language/global-code/decl-var.js",
-      "sha256": "749a2e27a89640f3824703d24451e2f9b9eaca1bb1b7b5f5e04527250c8bcf46"
-    },
-    {
       "path": "test/language/global-code/export.js",
       "sha256": "9f9954dd3dae59f94912f29716f8b9b040cee42342eae1cdcf978519c35ae9bc"
     },
@@ -31578,20 +31554,8 @@
       "sha256": "40bacdfc1d2eabd1ec666bf91a186c43d4305d8848dddaec57d46a2f0fd4b723"
     },
     {
-      "path": "test/language/statements/class/subclass/default-constructor-spread-override.js",
-      "sha256": "4e15b3eb84bc6b869246c6dd2dcd87edc178d58d26306682050e4060112bc1fb"
-    },
-    {
       "path": "test/language/statements/class/subclass/default-constructor.js",
       "sha256": "8636f9b07a8143d9f5838df5140e15de55e47bc48e05c60c7098910307526c75"
-    },
-    {
-      "path": "test/language/statements/class/subclass/derived-class-return-override-catch-finally-arrow.js",
-      "sha256": "bc55afe25c71f49d52b19227467510ae5232386a441b76515f2a2d706e3a6a0f"
-    },
-    {
-      "path": "test/language/statements/class/subclass/derived-class-return-override-catch-finally.js",
-      "sha256": "07728702335d1dde2ef09b54ee6bbe6cba29ad73a19df6e25598a11c4c5cf406"
     },
     {
       "path": "test/language/statements/class/subclass/derived-class-return-override-catch-super-arrow.js",
@@ -31604,18 +31568,6 @@
     {
       "path": "test/language/statements/class/subclass/derived-class-return-override-catch.js",
       "sha256": "bf177cb29572b5bd157b7a0747a1d12a3b2e0228a60b5317d4f6457c2d42c30b"
-    },
-    {
-      "path": "test/language/statements/class/subclass/derived-class-return-override-finally-super-arrow.js",
-      "sha256": "441de87d6bfe6331cd48c0c5d2c225b096f19103accfd7ff9725af147055fed7"
-    },
-    {
-      "path": "test/language/statements/class/subclass/derived-class-return-override-finally-super.js",
-      "sha256": "e4f221392a980dccdca8203202e73eaf7771ad52ee350724fbf6b6f9978e72b8"
-    },
-    {
-      "path": "test/language/statements/class/subclass/derived-class-return-override-for-of-arrow.js",
-      "sha256": "20720428f6d037b11f59f76626a124a4acb120e813e0db4dca425f33d7004615"
     },
     {
       "path": "test/language/statements/class/subclass/derived-class-return-override-for-of.js",

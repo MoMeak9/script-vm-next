@@ -2,12 +2,13 @@ import { Worker } from 'node:worker_threads'
 
 // One fresh VM realm per variant; a bounded worker pool isolates compilation too.
 // Terminate a worker on wall-clock timeout, then continue with a replacement.
-export async function runJobs(jobs, { workers = 2, timeoutMs = 10000, workerFile = new URL('./worker.mjs', import.meta.url) } = {}) {
+export async function runJobs(jobs, { workers = 2, timeoutMs = 10000, recycleAfter = Infinity, workerFile = new URL('./worker.mjs', import.meta.url) } = {}) {
   if (!Number.isInteger(workers) || workers < 1 || !Number.isInteger(timeoutMs) || timeoutMs < 1) throw new Error('Worker count and timeout must be positive integers')
   const results = new Array(jobs.length)
   let next = 0
   async function lane() {
     let worker
+    let completed = 0
     while (next < jobs.length) {
       const index = next++
       if (jobs[index].skip) {
@@ -32,9 +33,11 @@ export async function runJobs(jobs, { workers = 2, timeoutMs = 10000, workerFile
         worker.postMessage(jobs[index])
       })
       results[index] = { ...jobs[index], ...result }
-      if (result.timeout || result.workerError) {
+      // A fresh worker also bounds the memory long runs accumulate across realms.
+      if (result.timeout || result.workerError || ++completed >= recycleAfter) {
         await worker.terminate()
         worker = undefined
+        completed = 0
       }
     }
     await worker?.terminate()

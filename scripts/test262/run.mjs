@@ -53,7 +53,11 @@ async function main() {
   const { manifest, jobs } = loadCorpus(root)
   const runtimes = runtimeModes(process.argv.slice(2))
   // One worker per spare CPU keeps the full ES2015 corpus within CI time limits.
-  const results = await runJobs(runtimes.flatMap(runtime => jobs.map(job => ({ ...job, runtime }))), { workers: Math.max(2, availableParallelism() - 1) })
+  // Each script still has a one-second execution limit; the wall-clock deadline
+  // only absorbs scheduling and garbage-collection pauses on busy CI runners.
+  const results = await runJobs(runtimes.flatMap(runtime => jobs.map(job => ({ ...job, runtime }))), {
+    workers: Math.max(2, availableParallelism() - 1), timeoutMs: 30000, recycleAfter: 500,
+  })
   const summary = summarize(results)
   const runtimeSummaries = Object.fromEntries(runtimes.map(runtime => [runtime, summarize(results.filter(result => result.runtime === runtime))]))
   const report = { upstream: manifest.upstream, revision: manifest.revision, summary, runtimeSummaries, results: results.map(({ root: _root, ...result }) => result) }
