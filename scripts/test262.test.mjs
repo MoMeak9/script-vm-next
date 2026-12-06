@@ -234,3 +234,16 @@ test('an unhandled rejection left by one variant does not fail the next', async 
     assert.deepEqual(results.map(result => result.status), ['pass', 'pass', 'pass'])
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test('workers are recycled after a bounded number of variants without losing results', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-recycle-'))
+  const vendor = new URL('../vendor/test262/', import.meta.url)
+  try {
+    mkdirSync(join(root, 'harness'))
+    for (const name of ['sta.js', 'assert.js']) writeFileSync(join(root, 'harness', name), readFileSync(new URL(`harness/${name}`, vendor)))
+    writeFileSync(join(root, 'case.js'), '/*---\nflags: [noStrict]\n---*/\nvar x = 1;\n')
+    const job = { root, path: 'case.js', metadata: metadata('flags: [noStrict]'), mode: 'sloppy', runtime: 'auto' }
+    const results = await runJobs([job, job, job, job, job], { workers: 2, recycleAfter: 1 })
+    assert.deepEqual(results.map(result => result.status), ['pass', 'pass', 'pass', 'pass', 'pass'])
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
