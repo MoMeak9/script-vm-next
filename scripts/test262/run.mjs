@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readMetadata, variants } from './metadata.mjs'
@@ -51,7 +52,8 @@ async function main() {
   const root = fileURLToPath(new URL('../../vendor/test262/', import.meta.url))
   const { manifest, jobs } = loadCorpus(root)
   const runtimes = runtimeModes(process.argv.slice(2))
-  const results = await runJobs(runtimes.flatMap(runtime => jobs.map(job => ({ ...job, runtime }))))
+  // One worker per spare CPU keeps the full ES2015 corpus within CI time limits.
+  const results = await runJobs(runtimes.flatMap(runtime => jobs.map(job => ({ ...job, runtime }))), { workers: Math.max(2, availableParallelism() - 1) })
   const summary = summarize(results)
   const runtimeSummaries = Object.fromEntries(runtimes.map(runtime => [runtime, summarize(results.filter(result => result.runtime === runtime))]))
   const report = { upstream: manifest.upstream, revision: manifest.revision, summary, runtimeSummaries, results: results.map(({ root: _root, ...result }) => result) }
