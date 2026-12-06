@@ -401,14 +401,15 @@ class ModuleLowerer {
     }
   }
 
-  /** Call a runtime intrinsic with literal arguments (strings or string
-   * arrays) followed by already computed registers. */
+  /** Call a runtime intrinsic with literal arguments (strings, or string
+   * lists joined by commas) followed by already computed registers. */
   private callIntrinsic(name: string, literals: (string | string[])[], builder: FunctionBuilder, registers: number[] = []): number {
     const callee = builder.allocReg()
     builder.emit({ op: 'load_global', dst: callee, name: `@script-vm/intrinsic/${name}` })
+    // Name lists travel as one comma-joined constant (identifiers cannot
+    // contain commas), so they need no array opcodes in the runtime.
     const args = literals.map(value => this.compileExpression(
-      Array.isArray(value) ? t.arrayExpression(value.map(item => t.stringLiteral(item))) : t.stringLiteral(value),
-      builder, builder.rootScope))
+      t.stringLiteral(Array.isArray(value) ? value.join(',') : value), builder, builder.rootScope))
     const dst = builder.allocReg()
     const thisReg = builder.allocReg()
     builder.emit({ op: 'load_undefined', dst: thisReg })

@@ -194,18 +194,35 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
   // GlobalDeclarationInstantiation for script output (ECMA-262 CanDeclareGlobal*,
   // HasRestrictedGlobalProperty and CreateGlobal*Binding). The VM keeps lexical
   // declarations private, so only restricted global properties are checked.
-  function globalDeclarationCheck(lexicalNames, functionNames, varNames) {
+  // Splits by hand: String.prototype.split would consult Symbol.split, which an
+  // earlier script could have replaced.
+  function globalNameList(names) {
+    var list = [];
+    var current = '';
+    for (var i = 0; i < names.length; i++) {
+      if (names[i] === ',') {
+        appendOwn(list, current);
+        current = '';
+      } else {
+        current += names[i];
+      }
+    }
+    if (names !== '') appendOwn(list, current);
+    return list;
+  }
+  function globalDeclarationCheck(lexicalList, functionList, varList) {
+    var lexicalNames = globalNameList(lexicalList), functionNames = globalNameList(functionList), varNames = globalNameList(varList);
     for (var i = 0; i < lexicalNames.length; i++) {
       var restricted = intrinsicObjectGetOwnPropertyDescriptor(globalObject, lexicalNames[i]);
       if (restricted && !restricted.configurable) throw new intrinsicSyntaxError("Identifier '" + lexicalNames[i] + "' has already been declared");
     }
-    for (var i = 0; i < functionNames.length; i++) {
+    for (i = 0; i < functionNames.length; i++) {
       var existing = intrinsicObjectGetOwnPropertyDescriptor(globalObject, functionNames[i]);
       var allowed = existing === undefined ? intrinsicObjectIsExtensible(globalObject)
         : existing.configurable || ('value' in existing && existing.writable && existing.enumerable);
       if (!allowed) throw new intrinsicTypeError("Cannot declare global function '" + functionNames[i] + "'");
     }
-    for (var i = 0; i < varNames.length; i++) {
+    for (i = 0; i < varNames.length; i++) {
       if (intrinsicObjectGetOwnPropertyDescriptor(globalObject, varNames[i]) === undefined && !intrinsicObjectIsExtensible(globalObject)) {
         throw new intrinsicTypeError("Cannot declare global variable '" + varNames[i] + "'");
       }
@@ -223,7 +240,8 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     intrinsicObjectDefineProperty(globalObject, name, descriptor);
     intrinsicReflectSet(globalObject, name, value);
   }
-  function globalVarDeclarations(names) {
+  function globalVarDeclarations(list) {
+    var names = globalNameList(list);
     for (var i = 0; i < names.length; i++) {
       if (intrinsicObjectGetOwnPropertyDescriptor(globalObject, names[i]) === undefined && intrinsicObjectIsExtensible(globalObject)) {
         var descriptor = intrinsicObjectCreate(null);
