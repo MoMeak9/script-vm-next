@@ -141,7 +141,7 @@ test('discovery files describe only public content and exclude the execution run
   expect(llms.headers()['content-type']).toContain('text/plain');
   const discovery = await llms.text();
   expect(discovery).toMatch(/^# script-vm-next/m);
-  for (const reference of [canonicalUrl, repositoryUrl, 'docs/compatibility.md', 'docs/runtime-assembly.md']) {
+  for (const reference of [canonicalUrl, repositoryUrl, 'docs/compatibility.md', 'docs/runtime-assembly.md', 'docs/build-tool-plugins.md']) {
     expect(discovery).toContain(reference);
   }
   expect(discovery).toContain("runtime: 'auto'");

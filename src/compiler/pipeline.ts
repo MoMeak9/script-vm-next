@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { bundle, detectModuleFormat, hasCJSSyntax, hasModuleSyntax } from './bundler'
 import { compileProgram, resolveRuntimeMode } from './core-pipeline'
+import { resolutionManifests } from './module-resolution'
 import { CompileError, compileStep } from './diagnostics'
 import type { CompiledOutput, CompileOptions, ModuleFormat, ProgramArtifact } from './types'
 
@@ -41,6 +42,9 @@ export default function compile(
 
   const sourceCode = compileStep('read', sourceFile, () => fs.readFileSync(sourceFile, 'utf-8'))
   const format = resolveFormat(sourceFile, sourceCode, options.format)
+  const entryPath = fs.realpathSync(sourceFile)
+  // Format detection reads the nearest manifest, so it is an input as well.
+  const watchFiles = new Set([entryPath, ...resolutionManifests(path.resolve(sourceFile)), ...resolutionManifests(entryPath)])
 
   let codeToCompile = sourceCode
   let exportNames: string[] = []
@@ -65,12 +69,15 @@ export default function compile(
     exportsIdentifier = bundled.exportsIdentifier
     hostImports = bundled.hostImports
     hostExports = bundled.hostExports
+    for (const input of bundled.inputs) watchFiles.add(input)
   }
 
   const output = compileProgram(codeToCompile, {
     filename: sourceFile, format, debug: options.debug, runtime,
     exportNames, exportsIdentifier, notifyIdentifier, hostImports, hostExports,
   })
+
+  output.watchFiles = [...watchFiles]
 
   if (typeof outputFile === 'string') {
     compileStep('write', outputFile, () => fs.writeFileSync(outputFile, output.code))

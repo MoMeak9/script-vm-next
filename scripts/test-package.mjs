@@ -154,6 +154,29 @@ try {
   await run(process.execPath, ['consumer.cjs'])
   await run(process.execPath, ['consumer.mjs'])
 
+  console.log('[package] Loading the Vite plugin entry through ESM import and CommonJS require.')
+  const pluginAssertions = `
+    assert.equal(typeof scriptVmNext, 'function');
+    assert.equal(defaultPlugin, scriptVmNext);
+    const plugin = scriptVmNext({ entries: ['input.js'] });
+    assert.equal(plugin.name, 'script-vm-next');
+    assert.equal(plugin.enforce, 'pre');
+    assert.equal(typeof plugin.load, 'function');
+    assert.throws(() => scriptVmNext({ entries: [] }), /at least one entry/);
+  `
+  await writeFile(path.join(consumer, 'vite-plugin.mjs'), `
+    import assert from 'node:assert/strict';
+    import defaultPlugin, { scriptVmNext } from '@momeak/script-vm-next/vite';
+    ${pluginAssertions}
+  `)
+  await writeFile(path.join(consumer, 'vite-plugin.cjs'), `
+    const assert = require('node:assert/strict');
+    const { scriptVmNext, default: defaultPlugin } = require('@momeak/script-vm-next/vite');
+    ${pluginAssertions}
+  `)
+  await run(process.execPath, ['vite-plugin.mjs'])
+  await run(process.execPath, ['vite-plugin.cjs'])
+
   console.log('[package] Linking an ESM-only dependency from the installed production compiler.')
   const dependency = path.join(consumer, 'node_modules', 'scriptvm-fixture-state')
   await mkdir(dependency, { recursive: true })

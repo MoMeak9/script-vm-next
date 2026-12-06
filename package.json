@@ -46,7 +46,8 @@
     "@babel/parser": "^7.25.6",
     "@babel/traverse": "^7.25.6",
     "@babel/types": "^7.25.6",
-    "commander": "^13.1.0"
+    "commander": "^13.1.0",
+    "unplugin": "^3.7.0"
   },
   "devDependencies": {
     "@types/babel__generator": "^7.6.8",
@@ -105,6 +106,16 @@
       "require": {
         "types": "./dist/cjs/core.d.ts",
         "default": "./dist/cjs/core.js"
+      }
+    },
+    "./vite": {
+      "import": {
+        "types": "./dist/vite.d.mts",
+        "default": "./dist/vite.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/plugin/vite.d.ts",
+        "default": "./dist/cjs/plugin/vite.js"
       }
     },
     "./package.json": "./package.json"
