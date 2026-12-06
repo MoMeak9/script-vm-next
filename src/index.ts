@@ -1,9 +1,10 @@
 import compile, { resolveFormat } from './compiler'
 import type { CompileOptions } from './compiler/types'
 import { compileModule, type CompileModuleOptions } from './compiler/module-api'
+import { createSharedRuntime, mergeRuntimeRequirements, type SharedRuntime, type SharedRuntimeOptions } from './compiler/shared-runtime'
 
-export { compile, resolveFormat, compileModule }
-export type { CompileModuleOptions }
+export { compile, resolveFormat, compileModule, createSharedRuntime, mergeRuntimeRequirements }
+export type { CompileModuleOptions, SharedRuntime, SharedRuntimeOptions }
 export { VERSION } from './version'
 export { compileSource, CompileError } from './core'
 export type { CompileOptions }

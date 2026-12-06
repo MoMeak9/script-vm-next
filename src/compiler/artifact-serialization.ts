@@ -22,6 +22,6 @@ function serializeConstant(value: unknown): string {
 export function serializeArtifact(artifact: ProgramArtifact): string {
   // The manifest is a compiler/reporting artifact. The selected interpreter does
   // not need to carry its own capability list into every generated program.
-  const { constantPool, runtimeRequirements: _requirements, sourcePositions: _positions, ...metadata } = artifact
+  const { constantPool, runtimeRequirements: _requirements, sourcePositions: _positions, sharedRuntime: _shared, ...metadata } = artifact
   return `${JSON.stringify(metadata).slice(0, -1)},"constantPool":[${constantPool.map(serializeConstant).join(',')}]}`
 }

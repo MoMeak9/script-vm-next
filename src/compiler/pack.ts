@@ -74,8 +74,26 @@ function wrapAsCJS(invocation: string, exportNames: string[]): string {
   return lines.join('\n')
 }
 
+/**
+ * Bind the shared interpreter after checking that it was assembled with every
+ * capability this program needs; a missing capability fails before execution.
+ */
+function sharedRuntimeBinding(artifact: ProgramArtifact): string {
+  return `var __scriptvmRun = (function(run, capabilities, needed) {
+  if (capabilities) {
+    var missing = [];
+    ['opcodes', 'binaryOperators', 'unaryOperators', 'intrinsics', 'functionKinds'].forEach(function(key) {
+      needed[key].forEach(function(value) { if (capabilities[key].indexOf(value) < 0) missing.push(key + ':' + value); });
+    });
+    if (needed.needsArguments && !capabilities.needsArguments) missing.push('arguments');
+    if (missing.length) throw new Error('script-vm-next shared runtime is missing capabilities: ' + missing.join(', ') + '. Regenerate it with the requirements of every module.');
+  }
+  return run;
+})(__vm_runtime_run, __vm_runtime_capabilities(), ${JSON.stringify(analyzeRuntimeRequirements(artifact))});`
+}
+
 export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode = 'auto'): string {
-  const runtime = generateRuntimeSource(artifact, runtimeMode)
+  const runtime = artifact.sharedRuntime ? sharedRuntimeBinding(artifact) : generateRuntimeSource(artifact, runtimeMode)
   const metadata = serializeArtifact(artifact)
   // The private bridge exists only in this VM's global lookup. A Proxy keeps
   // ordinary global reads/writes on the host, without publishing the bridge or
@@ -147,6 +165,11 @@ return __scriptvmRun(${metadata}, __vm_scope);
 })(${artifact.format === 'esm' ? '__vm_sync' : 'function(value) { return value; }'})`
 
   if (artifact.format === 'esm') {
+    // The shared runtime is requested first: it has no dependencies, so it is
+    // evaluated before any module of this program's graph can call into it.
+    const runtimeImport = artifact.sharedRuntime
+      ? [`import { __scriptvmRun as __vm_runtime_run, __scriptvmCapabilities as __vm_runtime_capabilities } from ${JSON.stringify(artifact.sharedRuntime.specifier)};`]
+      : []
     const imports = (artifact.hostImports ?? []).flatMap(({ source, names }, index) => [
       `import * as __vm_import_${index} from ${JSON.stringify(source)};`,
       // Namespace property reads alone do not validate missing named exports.
@@ -163,7 +186,7 @@ return __scriptvmRun(${metadata}, __vm_scope);
     const body = artifact.moduleInstance
       ? wrapAsInstanceESM(invocation, local, artifact.moduleInstance)
       : wrapAsESM(invocation, local)
-    return [...imports, ...forwards, ...stars, body].join('\n')
+    return [...runtimeImport, ...imports, ...forwards, ...stars, body].join('\n')
   }
   if (artifact.format === 'cjs') {
     return wrapAsCJS(invocation, artifact.exportNames)

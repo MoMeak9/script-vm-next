@@ -16,6 +16,13 @@ export interface CompileModuleOptions {
   externalizeAll?: true
   /** Return a source map v3 in `map`, with `filename` as its source. */
   sourcemap?: boolean
+  /**
+   * `import`: do not embed the interpreter; import it from `runtimeImport`, a
+   * module produced by `createSharedRuntime()`. `runtime` is then ignored.
+   */
+  sharedRuntime?: 'import'
+  /** Specifier of the shared runtime module, kept verbatim in the import. */
+  runtimeImport?: string
 }
 
 /**
@@ -41,6 +48,14 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     })
   }
   const runtime = resolveRuntimeMode(options.runtime, filename)
+  if (options.sharedRuntime !== undefined && options.sharedRuntime !== 'import') {
+    throw new CompileError("sharedRuntime must be 'import' or omitted.", { code: 'INVALID_OPTION', stage: 'input', filename })
+  }
+  if (options.sharedRuntime && (typeof options.runtimeImport !== 'string' || !options.runtimeImport)) {
+    throw new CompileError('sharedRuntime: \'import\' needs runtimeImport, the shared runtime module specifier.', {
+      code: 'INVALID_OPTION', stage: 'input', filename,
+    })
+  }
   if (options.sourcemap !== undefined && typeof options.sourcemap !== 'boolean') {
     throw new CompileError('sourcemap must be a boolean.', { code: 'INVALID_OPTION', stage: 'input', filename })
   }
@@ -55,5 +70,6 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     hostStarExports: linked.hostStarExports,
     moduleInstance: { functionExports: linked.functionExports, varExports: linked.varExports },
     sourceMap: options.sourcemap ? { inputMap: linked.map } : undefined,
+    sharedRuntime: options.sharedRuntime ? { specifier: options.runtimeImport! } : undefined,
   })
 }

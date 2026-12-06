@@ -99,7 +99,24 @@ const { code } = compileModule(
 
 `compileModule(source, options?)` virtualizes one ES module given as text and returns ESM `{ code, artifact }`. It reads no files, runs no resolver, and does not execute the input; `filename` labels diagnostics and need not exist. Every dependency stays a native import with its original specifier (relative paths, aliases and queries included) in source order, including side-effect imports, so a build tool's resolver links it (`externalizeAll`, the only mode). `export * from` and re-exports of imported bindings are linked natively by the host. Local exports are live bindings of the VM module, and missing named imports remain native link-time `SyntaxError`s.
 
-In a cycle between native and virtualized modules, the result follows native ESM instantiation: exported function declarations can be called before the module evaluates (the first call instantiates the VM module), `export var` reads `undefined`, and other exports throw `ReferenceError` while uninitialized. An exported function captured before that first call is a forwarding wrapper rather than the VM function itself. While the VM module body is still evaluating, a native module calling back into it reads its `let`, `const`, `class` and `var` exports as `undefined` until the body completes. Options are `filename`, `runtime: 'auto' | 'full'`, `debug`, `sourcemap`, and `externalizeAll: true`. Import attributes, `import.meta` and top-level `await` are not supported, and each result embeds its own runtime. This API is the basis of the planned per-module build-tool mode; see the [build-tool plugin roadmap](docs/build-tool-plugins.md).
+In a cycle between native and virtualized modules, the result follows native ESM instantiation: exported function declarations can be called before the module evaluates (the first call instantiates the VM module), `export var` reads `undefined`, and other exports throw `ReferenceError` while uninitialized. An exported function captured before that first call is a forwarding wrapper rather than the VM function itself. While the VM module body is still evaluating, a native module calling back into it reads its `let`, `const`, `class` and `var` exports as `undefined` until the body completes. Options are `filename`, `runtime: 'auto' | 'full'`, `debug`, `sourcemap`, and `externalizeAll: true`. Import attributes, `import.meta` and top-level `await` are not supported.
+
+By default each result embeds its own interpreter. Modules compiled for one build can instead share a single interpreter:
+
+```ts
+import { compileModule, createSharedRuntime } from '@momeak/script-vm-next'
+
+const options = { sharedRuntime: 'import', runtimeImport: './script-vm-runtime.js' } as const
+const cart = compileModule(cartSource, { ...options, filename: 'src/cart.js' })
+const feed = compileModule(feedSource, { ...options, filename: 'src/feed.js' })
+// Write runtime.code to script-vm-runtime.js beside the modules.
+const runtime = createSharedRuntime({
+  runtime: 'auto',
+  requirements: [cart.artifact.runtimeRequirements!, feed.artifact.runtimeRequirements!],
+})
+```
+
+With `sharedRuntime: 'import'`, the module imports `__scriptvmRun` from `runtimeImport` (kept verbatim) instead of embedding it; each module keeps its own bytecode, scope and export callbacks. `createSharedRuntime({ runtime: 'full' })` returns the complete interpreter as an ES module. `runtime: 'auto'` assembles the union of the given `artifact.runtimeRequirements` (also available as `mergeRuntimeRequirements()`); pass the requirements of every module that imports it. A module that needs a capability the shared runtime lacks throws an error naming it before any of its code runs. This API is the basis of the planned per-module build-tool mode; see the [build-tool plugin roadmap](docs/build-tool-plugins.md).
 
 ## Vite plugin: protected entries
 

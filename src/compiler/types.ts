@@ -79,6 +79,8 @@ export interface ProgramArtifact {
    * initialized at instantiation like their native counterparts.
    */
   moduleInstance?: { functionExports: string[]; varExports: string[] }
+  /** Import the interpreter from a shared runtime module instead of embedding it. */
+  sharedRuntime?: { specifier: string }
   debugInfo?: {
     instructions: string[]
   }
