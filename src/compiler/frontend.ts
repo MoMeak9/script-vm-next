@@ -1466,14 +1466,16 @@ function markWithCallees(file: t.File, nextId: () => string) {
       if (!node.optional || parentPath.isOptionalMemberExpression() || parentPath.isOptionalCallExpression()) return
       if (!path.findParent(parent => parent.isWithStatement()) || !candidate(path, node.callee)) return
       const target = t.identifier(nextId())
-      declareTempBindings(path, [target])
-      path.replaceWith(t.sequenceExpression([
+      // Replace before declaring the temporary: declaring it can turn a concise
+      // arrow body into a block, which would leave this path detached.
+      const [replaced] = path.replaceWith(t.sequenceExpression([
         t.assignmentExpression('=', t.cloneNode(target), record(node.callee as t.Identifier)),
         t.conditionalExpression(
           t.binaryExpression('==', t.memberExpression(t.cloneNode(target), t.identifier('callee')), t.nullLiteral()),
           t.unaryExpression('void', t.numericLiteral(0)),
           iteratorIntrinsic('WithInvoke', [t.cloneNode(target), ...(node.arguments as t.Expression[])])),
       ]))
+      declareTempBindings(replaced, [target])
     },
   })
 }
