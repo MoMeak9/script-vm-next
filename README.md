@@ -149,7 +149,16 @@ The entry-mode boundaries are:
 
 - Imports inside a protected entry use the file API's Node resolution, not the host's. Host aliases, virtual modules, and plugins or loaders that transform sources (TypeScript, JSX, CSS imports) do not apply to the entry or its inlined dependencies.
 - CommonJS files and `node:` builtins remain native imports that the host resolves and bundles. A host external that appears after an inlined import in the same module is rejected because it would change evaluation order; import it first.
-- `pnpm test:plugins` installs the packed tarball with Vite 8.3.2, Rollup 4.68.8, webpack 5.113.0, Rspack 2.3.3 and esbuild 0.28.2 in an independent consumer. For each host it builds one fixture with and without the plugin and compares exports and side effects. It checks that an external dependency stays a single instance shared with ordinary modules and that the output still runs after relocation, and it records output bytes and build times in `artifacts/plugin-hosts.json`. It also checks an esbuild watch rebuild. `vite build --watch` is covered by the unit suite. Every host also builds the fixture in per-module mode. A Playwright test drives Vite dev HMR in Chromium. The Babel plugin is planned in the [build-tool plugin roadmap](docs/build-tool-plugins.md) (Simplified Chinese).
+- `pnpm test:plugins` installs the packed tarball with Vite 8.3.2, Rollup 4.68.8, webpack 5.113.0, Rspack 2.3.3 and esbuild 0.28.2 in an independent consumer. For each host it builds one fixture with and without the plugin and compares exports and side effects. It checks that an external dependency stays a single instance shared with ordinary modules and that the output still runs after relocation, and it records output bytes and build times in `artifacts/plugin-hosts.json`. It also checks an esbuild watch rebuild. `vite build --watch` is covered by the unit suite. Every host also builds the fixture in per-module mode. A Playwright test drives Vite dev HMR in Chromium.
+
+## Babel plugin
+
+```js
+// babel.config.js
+module.exports = { plugins: ['@momeak/script-vm-next/babel'] }
+```
+
+`@momeak/script-vm-next/babel` is a Babel 7 plugin (`@babel/core` is an optional peer dependency). It runs at `Program` exit, so it virtualizes the result of the preceding plugins and presets in the same pass, generates that module's source, and replaces the program with `compileModule()` output — imports, re-exports and literal dynamic imports stay native for the rest of the toolchain. Options are `runtime`, `debug` and `runtimeImport` (a shared-runtime module specifier; omitted, each module embeds its interpreter). Babel composes its source map with any upstream input map, so generated positions trace back to the original file at line granularity. It does not take `include`/`exclude`; scope it with Babel's own `overrides`/`test`.
 - The plugins depend on [unplugin](https://github.com/unjs/unplugin) and need Node.js ^20.19 or >=22.12.
 
 ## CLI

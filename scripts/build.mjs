@@ -40,7 +40,7 @@ await writeFile(resolve(root, 'dist/cli.js'), "#!/usr/bin/env node\nrequire('./c
 // Build-tool plugins load as native ESM because unplugin is ESM-only. Each
 // adapter links the compiler through the package's own ESM entry, never a
 // second copy; esbuild splits the shared plugin core into one chunk.
-const pluginHosts = ['vite', 'rollup', 'webpack', 'esbuild', 'rspack']
+const pluginHosts = ['vite', 'rollup', 'webpack', 'esbuild', 'rspack', 'babel']
 const plugin = await build({
   absWorkingDir: root,
   entryPoints: Object.fromEntries(pluginHosts.map(host => [host, `src/plugin/${host}.ts`])),
@@ -63,7 +63,7 @@ const plugin = await build({
   }],
 })
 for (const [file, output] of Object.entries(plugin.metafile.outputs)) {
-  const allowed = new Set(['unplugin', 'picomatch', './index.mjs'])
+  const allowed = new Set(['unplugin', 'picomatch', './index.mjs', '@babel/generator'])
   const unexpected = output.imports.filter(item => !allowed.has(item.path) && !item.path.startsWith('node:')
     && !/^dist\/plugin-[A-Z0-9]+\.mjs$/.test(item.path))
   if (unexpected.length) throw new Error(`${file} bundles an unexpected import: ${unexpected.map(item => item.path).join(', ')}`)

@@ -149,7 +149,16 @@ scriptVmNext({ mode: 'per-module', include: ['src/secure/**/*.js'] })
 
 - 受保护入口内部的 import 沿用文件 API 的 Node 解析规则，而不是宿主的解析。宿主 alias、虚拟模块，以及转换源码的插件或 loader（TypeScript、JSX、CSS 导入等）不作用于入口及其内联依赖。
 - CommonJS 文件和 `node:` 内置模块保留为原生 import，由宿主解析和打包。同一模块中，若宿主 external 出现在内联依赖的 import 之后，会因改变求值顺序而被拒绝；请把它放在前面导入。
-- `pnpm test:plugins` 在独立项目中把打包出的 tarball 与 Vite 8.3.2、Rollup 4.68.8、webpack 5.113.0、Rspack 2.3.3、esbuild 0.28.2 一起安装，对每个宿主分别开启和关闭插件构建同一 fixture，比较导出与副作用；验证 external 依赖与普通模块共享同一实例、产物搬到其他目录后仍能运行，并把产物字节数与构建耗时记录到 `artifacts/plugin-hosts.json`；另验证 esbuild watch 重建。`vite build --watch` 由单元测试覆盖。每个宿主还以逐模块模式构建同一 fixture；Vite dev HMR 由 Playwright 在 Chromium 中验证。Babel 插件见[构建工具插件规划](docs/build-tool-plugins.md)。
+- `pnpm test:plugins` 在独立项目中把打包出的 tarball 与 Vite 8.3.2、Rollup 4.68.8、webpack 5.113.0、Rspack 2.3.3、esbuild 0.28.2 一起安装，对每个宿主分别开启和关闭插件构建同一 fixture，比较导出与副作用；验证 external 依赖与普通模块共享同一实例、产物搬到其他目录后仍能运行，并把产物字节数与构建耗时记录到 `artifacts/plugin-hosts.json`；另验证 esbuild watch 重建。`vite build --watch` 由单元测试覆盖。每个宿主还以逐模块模式构建同一 fixture；Vite dev HMR 由 Playwright 在 Chromium 中验证。
+
+## Babel 插件
+
+```js
+// babel.config.js
+module.exports = { plugins: ['@momeak/script-vm-next/babel'] }
+```
+
+`@momeak/script-vm-next/babel` 是 Babel 7 插件（`@babel/core` 为可选 peer 依赖）。它在 `Program` 退出时运行，因此虚拟化的是同一轮中前置插件与 preset 处理后的结果：生成该模块源码，再用 `compileModule()` 的产物替换整个 program——import、再导出和字面量动态 import 仍保留为原生语法交给工具链其余部分。选项为 `runtime`、`debug` 和 `runtimeImport`（共享运行时模块的 specifier；省略时每个模块各自内嵌解释器）。Babel 会把自身 source map 与上游输入 map 合成，生成位置以行粒度回溯到原文件。它不接受 `include`/`exclude`，请用 Babel 自己的 `overrides`/`test` 限定范围。
 - 插件依赖 [unplugin](https://github.com/unjs/unplugin)，需要 Node.js ^20.19 或 >=22.12。
 
 ## 命令行
