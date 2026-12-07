@@ -99,7 +99,7 @@ const { code } = compileModule(
 
 `compileModule(source, options?)` 把以字符串给出的单个 ES 模块虚拟化，返回 ESM 格式的 `{ code, artifact }`。它不读文件、不运行解析器，也不执行输入；`filename` 只用于诊断，可以不存在。所有依赖都保留为原生 import，原始 specifier（含相对路径、alias 和 query）和源码顺序不变，包括副作用导入，由构建工具的解析器链接（`externalizeAll`，也是唯一模式）。`export * from` 和对导入绑定的再导出由宿主原生链接。本地导出是 VM 模块的实时绑定；缺失的命名导入仍是原生链接期 `SyntaxError`。
 
-原生模块与虚拟化模块形成循环时，结果遵循原生 ESM 的实例化语义：导出的函数声明可以在模块求值前调用（首次调用时实例化 VM 模块），`export var` 读到 `undefined`，其他导出在未初始化时抛出 `ReferenceError`。在首次调用前取得的导出函数是转发包装，而不是 VM 函数本身。VM 模块体仍在求值期间，原生模块回调读取它的 `let`、`const`、`class` 和 `var` 导出会得到 `undefined`，直到模块体执行完毕。选项为 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap` 和 `externalizeAll: true`。不支持 import attributes、`import.meta` 和顶层 `await`。
+原生模块与虚拟化模块形成循环时，结果遵循原生 ESM 的实例化语义：导出的函数声明可以在模块求值前调用（首次调用时实例化 VM 模块），`export var` 读到 `undefined`，其他导出在未初始化时抛出 `ReferenceError`。在首次调用前取得的导出函数是转发包装，而不是 VM 函数本身。VM 模块体仍在求值期间，原生模块回调读取它的 `let`、`const`、`class` 和 `var` 导出会得到 `undefined`，直到模块体执行完毕。选项为 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap` 和 `externalizeAll: true`。`import.meta` 就是宿主模块自身的对象（因此 `import.meta.url`、`import.meta.resolve` 和构建工具的 `import.meta.hot` 均可用）；字面量 `import('./x.js')` 会发出为原生 `import()` 表达式，打包器可以分析并拆分 chunk；每个模块各自持有动态导入钩子。不支持 import attributes 和顶层 `await`。
 
 默认情况下每个产物各自内嵌一份解释器。同一构建中的模块也可以共享一份解释器：
 
@@ -135,11 +135,21 @@ export default {
 
 `external` 中的 specifier 按源码原样保留为原生 import，由宿主解析：在宿主中把同名依赖也标为 external，即可与应用其余部分共享同一实例；也可以让宿主把它打包进来。插件会把编译器的 source map 交给宿主（选项 `sourcemap`，默认 `true`）。
 
-当前版本只提供 `mode: 'entry'`，适用范围如下：
+### 逐模块模式
+
+```js
+scriptVmNext({ mode: 'per-module', include: ['src/secure/**/*.js'] })
+```
+
+`mode: 'per-module'` 在宿主的 transform 阶段、宿主自身的转换（TypeScript、JSX、define 替换）之后，用 `compileModule()` 逐个虚拟化选中的模块，所有 import 由宿主解析和链接：受保护模块与普通模块可以互相导入，字面量动态 `import()` 仍可被分析并生成 chunk，模块边界之间照常 tree-shaking。默认所有受保护模块从一个虚拟模块导入同一份完整解释器（`sharedRuntime: false` 则每个模块内嵌按需组装的解释器）。编译结果按宿主模块 ID、源码 hash 和选项缓存，未改动的模块不会重新编译。在 Vite 开发服务器中，受保护模块参与 HMR 的方式与普通模块相同：普通模块可以接受它的更新，受保护模块也可以自己调用 `import.meta.hot.accept()`。`external` 只适用于入口模式。
+
+### 适用范围
+
+入口模式的适用范围如下：
 
 - 受保护入口内部的 import 沿用文件 API 的 Node 解析规则，而不是宿主的解析。宿主 alias、虚拟模块，以及转换源码的插件或 loader（TypeScript、JSX、CSS 导入等）不作用于入口及其内联依赖。
 - CommonJS 文件和 `node:` 内置模块保留为原生 import，由宿主解析和打包。同一模块中，若宿主 external 出现在内联依赖的 import 之后，会因改变求值顺序而被拒绝；请把它放在前面导入。
-- `pnpm test:plugins` 在独立项目中把打包出的 tarball 与 Vite 8.3.2、Rollup 4.68.8、webpack 5.113.0、Rspack 2.3.3、esbuild 0.28.2 一起安装，对每个宿主分别开启和关闭插件构建同一 fixture，比较导出与副作用；验证 external 依赖与普通模块共享同一实例、产物搬到其他目录后仍能运行，并把产物字节数与构建耗时记录到 `artifacts/plugin-hosts.json`；另验证 esbuild watch 重建。`vite build --watch` 由单元测试覆盖。逐模块虚拟化、开发服务器 HMR 和 Babel 插件见[构建工具插件规划](docs/build-tool-plugins.md)。
+- `pnpm test:plugins` 在独立项目中把打包出的 tarball 与 Vite 8.3.2、Rollup 4.68.8、webpack 5.113.0、Rspack 2.3.3、esbuild 0.28.2 一起安装，对每个宿主分别开启和关闭插件构建同一 fixture，比较导出与副作用；验证 external 依赖与普通模块共享同一实例、产物搬到其他目录后仍能运行，并把产物字节数与构建耗时记录到 `artifacts/plugin-hosts.json`；另验证 esbuild watch 重建。`vite build --watch` 由单元测试覆盖。每个宿主还以逐模块模式构建同一 fixture；Vite dev HMR 由 Playwright 在 Chromium 中验证。Babel 插件见[构建工具插件规划](docs/build-tool-plugins.md)。
 - 插件依赖 [unplugin](https://github.com/unjs/unplugin)，需要 Node.js ^20.19 或 >=22.12。
 
 ## 命令行

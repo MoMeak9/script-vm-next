@@ -21,7 +21,9 @@ const consumer = path.join(temporary, 'consumer')
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 const environment = {
   ...process.env, NODE_PATH: '',
-  npm_config_cache: path.join(temporary, 'npm-cache'), npm_config_update_notifier: 'false',
+  // SCRIPT_VM_NPM_CACHE reuses a download cache between local runs; the
+  // default keeps every run isolated from the user's npm cache.
+  npm_config_cache: process.env.SCRIPT_VM_NPM_CACHE || path.join(temporary, 'npm-cache'), npm_config_update_notifier: 'false',
 }
 
 function run(command, args, cwd = consumer, timeout = 300_000) {
@@ -77,7 +79,7 @@ try {
   await run(npm, [
     'install', path.join(temporary, tarball.filename), ...Object.entries(HOSTS).map(([name, version]) => `${name}@${version}`),
     '--no-audit', '--no-fund', '--registry=https://registry.npmjs.org',
-  ])
+  ], consumer, 900_000)
   // A local package stands in for an external dependency shared by native and virtualized code.
   for (const [name, source] of Object.entries(sharedState)) {
     await mkdir(path.join(consumer, 'node_modules', 'shared-state'), { recursive: true })
@@ -91,9 +93,10 @@ try {
   await mkdir(path.join(repository, 'artifacts'), { recursive: true })
   await writeFile(path.join(repository, 'artifacts', 'plugin-hosts.json'), `${JSON.stringify(result, null, 2)}\n`)
   for (const row of report) {
-    console.log(`[plugins] ${row.host.padEnd(8)} native ${String(row.native.bytes).padStart(7)} B ${String(row.native.milliseconds).padStart(5)} ms | vm ${String(row.vm.bytes).padStart(7)} B ${String(row.vm.milliseconds).padStart(5)} ms`)
+    const cell = item => `${String(item.bytes).padStart(7)} B ${String(item.milliseconds).padStart(5)} ms`
+    console.log(`[plugins] ${row.host.padEnd(8)} native ${cell(row.native)} | entry ${cell(row.vm)} | per-module ${cell(row.module)}`)
   }
-  console.log('[plugins] Passed: exports, side effects, shared singleton, relocation and esbuild watch for every host.')
+  console.log('[plugins] Passed: entry and per-module builds, exports, side effects, shared singleton, relocation and esbuild watch for every host.')
 } finally {
   await rm(temporary, { recursive: true, force: true })
 }

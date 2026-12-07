@@ -22,6 +22,7 @@ export interface ProgramCompileOptions {
   hostStarExports?: ProgramArtifact['hostStarExports']
   moduleInstance?: ProgramArtifact['moduleInstance']
   sharedRuntime?: ProgramArtifact['sharedRuntime']
+  hostModule?: ProgramArtifact['hostModule']
   /** Produce a source map v3 for the packed program. */
   sourceMap?: {
     /** Generated file name recorded in the map. */
@@ -78,6 +79,7 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
   if (options.hostStarExports?.length) artifact.hostStarExports = options.hostStarExports
   if (options.moduleInstance) artifact.moduleInstance = options.moduleInstance
   if (options.sharedRuntime) artifact.sharedRuntime = options.sharedRuntime
+  if (options.hostModule) artifact.hostModule = options.hostModule
   const code = compileStep('pack', filename, () => packArtifact(artifact, options.runtime))
   const output: CompiledOutput = { code, artifact }
   if (options.sourceMap) {

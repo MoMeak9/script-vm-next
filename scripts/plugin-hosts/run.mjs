@@ -12,7 +12,11 @@ const root = process.cwd()
 const entry = path.join(root, 'src', 'main.mjs')
 const protectedEntry = 'src/protected.mjs'
 const external = ['shared-state']
-const pluginOptions = { entries: [protectedEntry], external }
+const pluginOptions = {
+  vm: { entries: [protectedEntry], external },
+  // Per-module mode: the host resolves every import, including the shared one.
+  module: { mode: 'per-module', include: ['src/protected.mjs', 'src/pricing.mjs'] },
+}
 
 const hosts = {
   async vite(plugin, outDir) {
@@ -81,7 +85,7 @@ function execute(file) {
   return JSON.parse(result.stdout.trim())
 }
 
-const pluginFor = async host => (await import(`@momeak/script-vm-next/${host}`)).scriptVmNext(pluginOptions)
+const pluginFor = async (host, mode = 'vm') => (await import(`@momeak/script-vm-next/${host}`)).scriptVmNext(pluginOptions[mode])
 const expected = {
   protectedDefault: 'protected',
   result: { total: 10, hits: 3 },
@@ -96,7 +100,7 @@ if (process.argv[2] === 'build') {
   const outDir = path.join(root, 'out', host, mode)
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(outDir, { recursive: true })
-  const plugin = mode === 'vm' ? await pluginFor(host) : null
+  const plugin = mode === 'native' ? null : await pluginFor(host, mode)
   const started = performance.now()
   await hosts[host](plugin, outDir)
   console.log(JSON.stringify({ milliseconds: Math.round(performance.now() - started) }))
@@ -112,12 +116,11 @@ function buildInFreshProcess(host, mode) {
 const report = []
 for (const host of Object.keys(hosts)) {
   const outputs = {}
-  for (const enabled of [false, true]) {
-    const mode = enabled ? 'vm' : 'native'
+  for (const mode of ['native', 'vm', 'module']) {
     const milliseconds = buildInFreshProcess(host, mode)
     const file = path.join(root, 'out', host, mode, 'main.mjs')
     const code = readFileSync(file, 'utf8')
-    outputs[enabled ? 'vm' : 'native'] = { file, code, milliseconds, bytes: statSync(file).size, result: execute(file) }
+    outputs[mode] = { file, code, milliseconds, bytes: statSync(file).size, result: execute(file) }
   }
   // The shared dependency stays external and is one instance for the native
   // module and the virtualized entry; sources record both importers.
@@ -126,10 +129,16 @@ for (const host of Object.keys(hosts)) {
   assert.ok(outputs.vm.code.includes('__scriptvmRun'), `${host} output contains the VM`)
   assert.ok(!outputs.native.code.includes('__scriptvmRun'), `${host} native output has no VM`)
   assert.ok(!/file:\/\//.test(outputs.vm.code.replace(/"source":"file:[^"]*"/g, '')), `${host} keeps no absolute file URL import`)
+  // Per-module mode: both selected modules are virtualized against one interpreter.
+  assert.deepEqual(outputs.module.result, outputs.native.result, `${host} per-module build matches native`)
+  assert.equal(outputs.module.code.split('var OPCODES = ').length - 1, 1, `${host} per-module output has one interpreter`)
+  // Each virtualized module carries its own serialized bytecode.
+  assert.equal(outputs.module.code.match(/["']?bytecode["']?\s*:\s*\[/g)?.length, 2, `${host} per-module output virtualizes both modules`)
   report.push({
     host,
     native: { bytes: outputs.native.bytes, milliseconds: outputs.native.milliseconds },
     vm: { bytes: outputs.vm.bytes, milliseconds: outputs.vm.milliseconds },
+    module: { bytes: outputs.module.bytes, milliseconds: outputs.module.milliseconds },
   })
 }
 

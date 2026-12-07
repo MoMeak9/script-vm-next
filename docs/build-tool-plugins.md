@@ -6,7 +6,7 @@ authority-id: method.build-tool-plugins
 
 # 构建工具插件规划 / Build-tool plugin roadmap
 
-本页是**设计与路线图**,跟踪 [issue #48](https://github.com/MoMeak9/script-vm-next/issues/48)。已交付:Phase 1(Vite、Rollup、webpack、esbuild、Rspack 五个宿主的 `mode: 'entry'`,以及文件 API 返回的 `watchFiles`)、Phase 0 全部三项(字符串级模块 API `compileModule()`、source map v3、共享运行时);它们的权威用法与适用范围见[项目 README](../README.md#build-tool-plugins-protected-entries)。其余阶段仍为计划状态,实现落地并通过下文验收前,不得宣称已支持逐模块模式、Vite dev HMR 或 Babel 插件。
+本页是**设计与路线图**,跟踪 [issue #48](https://github.com/MoMeak9/script-vm-next/issues/48)。已交付:Phase 1(Vite、Rollup、webpack、esbuild、Rspack 五个宿主的 `mode: 'entry'`,以及文件 API 返回的 `watchFiles`)、Phase 0 全部三项(字符串级模块 API `compileModule()`、source map v3、共享运行时);它们的权威用法与适用范围见[项目 README](../README.md#build-tool-plugins-protected-entries)。以及 Phase 2(逐模块模式与 Vite dev HMR)。Babel 插件仍为计划状态,实现落地并通过下文验收前,不得宣称已支持。
 
 目标:让 `@momeak/script-vm-next` 以插件形式进入主流构建流(Vite、webpack、Rollup、esbuild、Rspack、Babel),在构建期把选定的 JavaScript 模块虚拟化为字节码 + 运行时产物,而不要求使用方手写编译脚本。
 
@@ -58,7 +58,7 @@ authority-id: method.build-tool-plugins
 - **字符串级模块 API(已交付)**:新增 `compileModule(source, options)`,从 bundler 提取无文件系统依赖的模块改写,复用 `compileProgram()`。`externalizeAll` 保留原始 specifier(含相对路径、alias、query)和副作用导入顺序,`export * from` 交宿主链接。验收:用不存在于磁盘的 `filename` 编译,对照原生 ESM 验证缺失命名导出的链接错误、`export let` 更新、再导出和原生/VM 循环依赖(含初始化期间调用导出函数和读取未初始化绑定)。
   - 实现:`bundler.ts` 的 `bundleModuleSource()` 为单个源码模块构造模块图,所有 specifier 原样作为 external,复用 `collectModuleExports()`/`transformModule()`;`export * from` 收集为 `hostStarExports` 由 ESM 包装发出原生 `export *`。模块体放入生成器,VM 返回 `{ namespace, evaluate }`;`pack.ts` 的实例化包装让导出函数声明在实例化期即为可调用的提升函数(首次调用实例化 VM 后重绑定为 VM 函数),`export var` 为 `var`,其余导出保持 TDZ。
   - 验收(`src/__tests__/compile-module.test.ts`,同一模块图分别以原生源码与 `compileModule` 产物运行并比较):缺失命名导出的 `SyntaxError`、`export let`/`var`/默认函数/异步更新、再导出与 `export *` 遮蔽和实时绑定、副作用导入与带 query 的 specifier 顺序、原生先求值与 VM 先求值两种循环、动态 `import()`。关闭导出函数蹦床后循环用例失败。
-  - 已知差异:首次调用前被取走的导出函数是转发包装;VM 模块体求值期间原生回调读到其 `let`/`const`/`class`/`var` 导出为 `undefined`;不支持 import attributes、`import.meta`、顶层 `await`;动态 `import()` 在运行时解析,宿主无法静态分析(Phase 2 处理)。
+  - 已知差异:首次调用前被取走的导出函数是转发包装;VM 模块体求值期间原生回调读到其 `let`/`const`/`class`/`var` 导出为 `undefined`;不支持 import attributes、顶层 `await`(`import.meta` 与可分析的字面量动态 `import()` 已在 Phase 2 支持)。
 - **Source map v3(已交付)**:模块改写保留原文件行列,位置贯穿 IR、字节码指令起点与最终 JS 生成位置;API 暴露 `sourcemap` 并返回 `map`,CLI 提供 `--sourcemap`,插件向宿主传递 map。验收:用 source-map consumer 从最终产物反查入口与依赖中的已知位置;若提供 VM 异常栈定位,另用抛错指令的 PC 验证。
   - 实现:lowering 为每条 IR 指令记录所在语句/表达式的位置(`ir.ts` 的 `loc`),`emit.ts` 产出 `[pc, line, column]` 表(不进入产物);bundler 以 `@babel/generator` 为每个改写后的模块生成 map,`MappedConcat` 按行拼接出整包 map;`sourcemap.ts` 在打包后定位序列化 `bytecode` 数组中每条指令起点的生成列,经整包 map 回到原文件。`compile`/`compileModule`/`compileSource` 的 `sourcemap` 返回 `map`,写文件时附 `<output>.map` 与 `sourceMappingURL`;CLI `--sourcemap`;Vite 插件默认把 map 交给宿主。
   - 验收(`src/__tests__/sourcemap.test.ts`、`cli.test.ts`、`vite-plugin.test.ts`):用 trace-mapping consumer 从最终产物反查入口与依赖中的已知位置,确认落在 bytecode 数组的指令起点并能原样映射回去,覆盖 ESM 整包、CommonJS 整包、未打包脚本、`compileModule`、`compileSource`、写文件后的相对 sources;Vite `build.sourcemap` 产物的 map 含入口与内联依赖。
@@ -75,10 +75,14 @@ authority-id: method.build-tool-plugins
 - 验收:`pnpm test:plugins`(`scripts/test-plugins.mjs` + `scripts/plugin-hosts/run.mjs`,CI 的 Node.js 24 job 运行并上传 `artifacts/plugin-hosts.json`)在独立目录安装实际 tarball 与 Vite 8.3.2、Rollup 4.68.8、webpack 5.113.0、Rspack 2.3.3、esbuild 0.28.2,每个宿主在独立进程中开/关插件构建同一业务 fixture(受保护入口内联计价模块并使用 external `shared-state`,普通模块也使用它),比较导出与副作用、确认 external 单例(两侧的调用记录在同一实例)、删除原依赖后从另一目录运行搬迁后的产物、记录字节数与耗时,并用 esbuild `context().watch()` 验证修改内联依赖后自动重建。关闭 `preserveExternals` 后 Vite 用例即与原生结果不一致。单元测试另验 `include`/`exclude`/正则选择与 `preserveExternals` 不解析 external。
 - 2026-12-06 本地一次运行(Node.js 22,单次构建,冷进程,仅作量级参考):产物 Vite 632 B → 33,580 B、Rollup 541 B → 26,889 B、webpack 1,155 B → 30,570 B、Rspack 1,623 B → 30,044 B、esbuild 784 B → 29,487 B(增量主要是按需组装的解释器);构建耗时在 25–840 ms 之间,受宿主冷启动影响大,以 CI 产物中的报告为准。
 
-### Phase 2 — 逐模块模式(模型 B)与 Vite HMR(计划)
+### Phase 2 — 逐模块模式(模型 B)与 Vite HMR(已交付)
 
 - `mode: 'per-module'` 只对过滤命中的模块调用 `compileModule()`,宿主负责解析依赖;缓存键包含宿主模块 ID、源码 hash 及编译选项。验证命中与排除的模块可以互相导入,并保留宿主可分析的字面量动态 `import()`。
 - Vite dev 中让普通模块接受受保护子模块的更新:只改该子模块,断言页面显示新值、其他未改模块复用缓存;另测受保护模块自身声明 `import.meta.hot.accept`。
+- 实现:插件 `mode: 'per-module'` 以 `enforce: 'post'` 在宿主自身转换之后用 `compileModule()` 处理命中模块(`transformInclude` 让 webpack/Rspack 只处理命中模块),缓存键为编译器版本、选项、宿主模块 ID 与源码 hash;默认所有受保护模块从裸 specifier `script-vm-next-shared-runtime` 导入同一份共享 full 运行时(插件 `resolveId`/`load` 提供虚拟模块,`sharedRuntime: false` 改为各自内嵌)。`compileModule` 新增:`import.meta` 经私有桥接读取宿主模块自身的 `import.meta`;字面量动态 `import()` 在包装中写成原生 `switch` 分支 `import("…")`,宿主可分析、拆 chunk 并重写路径;动态导入钩子改为每个模块作用域私有(此前写在全局对象上,多个 VM 模块会互相覆盖);源码中的 `import.meta.hot.accept(...)` 以永不执行的 `if (false) { import.meta.hot.accept("dep") }` 标记重述,供 Vite 的词法 HMR 分析识别接受关系并注入 hot 上下文。
+- 验收:`vite-plugin.test.ts` 以 Vite 构建验证受保护/普通模块互相导入、副作用顺序、整包 1 份解释器、字面量动态 `import()` 生成独立 chunk 并被重写,以及未改模块不重新编译、改动后只重编该模块;`compile-module.test.ts` 对照原生验证 `import.meta.url`/`resolve`,并检查静态 `import()` 与 hot 标记;`pnpm test:plugins` 中五个宿主都以逐模块模式构建同一 fixture 并与原生一致(1 份解释器、2 个虚拟化模块);`demo/e2e/plugin-hmr.spec.ts` 用 Playwright 驱动 Vite dev:只改受保护子模块后页面显示新值、页面未整页刷新、未改的受保护兄弟模块既未重新执行也未重新编译,受保护模块自身 `import.meta.hot.accept()` 后热更新生效。去掉 hot 标记后该用例因整页刷新失败。
+- 2026-12-07 本地一次运行(Node.js 22,单次冷进程构建,仅作量级参考):逐模块模式产物 Vite 98,900 B、Rollup 101,562 B、webpack 105,162 B、Rspack 105,194 B、esbuild 102,879 B,主要是共享的完整解释器(约 85 KB,只计一次)。
+- 边界:共享运行时固定为 full(逐模块构建无法在加载运行时前得知所有模块需求);`external` 仅用于入口模式;HMR 只在 Vite dev 中验证。
 
 ### Phase 3 — Babel 插件(计划)
 

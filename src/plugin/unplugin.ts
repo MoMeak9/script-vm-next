@@ -5,18 +5,20 @@ import picomatch from 'picomatch'
 import { createUnplugin, type UnpluginOptions } from 'unplugin'
 // Only the public entry: the ESM plugin builds link it to the package's own
 // `index.mjs`, so one compiler instance serves the API and the plugin.
-import { compile, CompileError, VERSION, type CompiledOutput, type RuntimeMode } from '../index'
+import { compile, compileModule, createSharedRuntime, CompileError, VERSION, type CompiledOutput, type RuntimeMode } from '../index'
 
 /** A glob relative to the host root, an absolute path glob, or a RegExp tested on the absolute path. */
 export type FilterPattern = string | RegExp | ReadonlyArray<string | RegExp>
 
 export interface ScriptVmPluginOptions {
   /**
-   * Integration model. `entry` (the only mode in this release) virtualizes each
-   * selected entry together with its inlined dependency graph, exactly as the
-   * file API `compile(entry, null, { format: 'esm' })` does.
+   * Integration model. `entry` (default) virtualizes each selected entry
+   * together with its inlined dependency graph, exactly as the file API
+   * `compile(entry, null, { format: 'esm' })` does. `per-module` virtualizes
+   * each selected module separately with `compileModule()` after the host's
+   * other transforms; the host resolves and links every import.
    */
-  mode?: 'entry'
+  mode?: 'entry' | 'per-module'
   /** Disk JavaScript entry files to protect, relative to the host root. */
   entries?: string | string[]
   /** Also protect every loaded module matching these patterns. */
@@ -25,6 +27,11 @@ export interface ScriptVmPluginOptions {
   exclude?: FilterPattern
   /** Runtime assembly mode passed to the compiler. Defaults to `auto`. */
   runtime?: RuntimeMode
+  /**
+   * `per-module` only: import one shared full interpreter from a virtual
+   * module (default true) instead of embedding an assembled one per module.
+   */
+  sharedRuntime?: boolean
   /**
    * Specifiers that stay native imports instead of being inlined. They are kept
    * verbatim, so the host resolves them and can keep them external or shared.
@@ -86,7 +93,7 @@ function patterns(value: FilterPattern | undefined, name: string): Array<string 
 }
 
 interface NormalizedOptions extends Omit<ScriptVmPluginOptions, 'entries' | 'include' | 'exclude'> {
-  mode: 'entry'
+  mode: 'entry' | 'per-module'
   entries: string[]
   include: Array<string | RegExp>
   exclude: Array<string | RegExp>
@@ -99,9 +106,14 @@ function normalizeOptions(options: ScriptVmPluginOptions): NormalizedOptions {
     })
   }
   const mode = options.mode ?? 'entry'
-  if (mode !== 'entry') {
-    throw new CompileError(`script-vm-next plugin mode '${String(mode)}' is not implemented; only 'entry' is supported.`, {
+  if (mode !== 'entry' && mode !== 'per-module') {
+    throw new CompileError(`script-vm-next plugin mode '${String(mode)}' is not supported; use 'entry' or 'per-module'.`, {
       code: 'UNSUPPORTED_FEATURE', stage: 'input',
+    })
+  }
+  if (mode === 'per-module' && options.external !== undefined) {
+    throw new CompileError('`external` applies to entry mode; in per-module mode the host resolves every import.', {
+      code: 'INVALID_OPTION', stage: 'input',
     })
   }
   const entries = options.entries === undefined ? [] : typeof options.entries === 'string' ? [options.entries] : options.entries
@@ -179,6 +191,8 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
     return output
   }
 
+  if (options.mode === 'per-module') return perModulePlugin(options, cacheKey, protects, (value: string) => { root = value; selection = null })
+
   const plugin: UnpluginOptions = {
     name: PLUGIN_NAME,
     enforce: 'pre',
@@ -214,5 +228,76 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
   }
   return plugin
 })
+
+// Bare (scheme-less) so webpack and Rspack hand it to plugin resolvers.
+const RUNTIME_ID = 'script-vm-next-shared-runtime'
+const RESOLVED_RUNTIME_ID = '\0script-vm-next-runtime.mjs'
+
+/**
+ * Per-module mode: each selected module is compiled from the host's source
+ * text after upstream transforms, keeping imports, literal dynamic imports and
+ * `import.meta` for the host. Results are cached by host module id, source
+ * hash and options, so an unchanged module is not recompiled.
+ */
+function perModulePlugin(
+  options: NormalizedOptions, cacheKey: string,
+  protects: (id: string) => string | null, setRoot: (root: string) => void,
+): UnpluginOptions {
+  const shared = options.sharedRuntime !== false
+  const moduleOptions = {
+    runtime: options.runtime,
+    debug: options.debug,
+    sourcemap: options.sourcemap !== false,
+    ...(shared ? { sharedRuntime: 'import' as const, runtimeImport: RUNTIME_ID } : {}),
+  }
+  const key = JSON.stringify([cacheKey, 'per-module', moduleOptions])
+  let runtimeCode: string | undefined
+  return {
+    name: PLUGIN_NAME,
+    // After the host's own transforms (TypeScript, JSX, define replacement).
+    enforce: 'post',
+    resolveId(id) {
+      return shared && id === RUNTIME_ID ? RESOLVED_RUNTIME_ID : null
+    },
+    loadInclude(id) {
+      return id === RESOLVED_RUNTIME_ID
+    },
+    load(id) {
+      if (id !== RESOLVED_RUNTIME_ID) return null
+      runtimeCode ??= createSharedRuntime({ runtime: 'full' }).code
+      return { code: runtimeCode, map: { mappings: '' } }
+    },
+    transformInclude(id) {
+      return protects(id) !== null
+    },
+    transform(code, id) {
+      const file = protects(id)
+      if (!file) return null
+      const entry = `${key}\0${id}\0${createHash('sha256').update(code).digest('hex')}`
+      let output = moduleCache.get(entry)
+      if (!output) {
+        output = compileModule(code, { ...moduleOptions, filename: file })
+        moduleCompiles++
+        moduleCache.set(entry, output)
+        if (moduleCache.size > MODULE_CACHE_LIMIT) moduleCache.delete(moduleCache.keys().next().value!)
+      }
+      return { code: output.code, map: output.map ?? { mappings: '' } }
+    },
+    vite: {
+      configResolved(config) {
+        setRoot(config.root)
+      },
+    },
+  }
+}
+
+const moduleCache = new Map<string, CompiledOutput>()
+const MODULE_CACHE_LIMIT = 2000
+
+/** Number of modules compiled by per-module mode in this process (diagnostics and tests). */
+export function perModuleCompileCount(): number {
+  return moduleCompiles
+}
+let moduleCompiles = 0
 
 export default unplugin

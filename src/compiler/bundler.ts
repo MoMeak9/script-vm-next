@@ -368,7 +368,9 @@ function transformModule(
   modules: Map<string, ModuleInfo>,
   hostImports: Map<string, { index: number; names: Set<string> }>,
   /** Original file name for a source map of the rewritten module, if wanted. */
-  sourceFileName?: string
+  sourceFileName?: string,
+  /** Read `import.meta` from the host module through the private bridge. */
+  importMeta = false
 ): { code: string; exportNames: string[]; map?: MappedCode['map'] } {
   const ast = parseModule(source)
   let program: import('@babel/traverse').NodePath<types.Program>
@@ -592,6 +594,10 @@ function transformModule(
       else p.remove()
     },
     ExportAllDeclaration(p) { p.remove() },
+    MetaProperty(p) {
+      if (!importMeta || p.node.meta.name !== 'import') return
+      p.replaceWith(types.memberExpression(types.identifier(notifyIdentifier), types.identifier('meta')))
+    },
   })
 
   const getters: types.Statement[] = []
@@ -1063,6 +1069,12 @@ export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
   /** Exports whose host binding exists before evaluation, as in native ESM. */
   functionExports: string[]
   varExports: string[]
+  /** Literal `import()` specifiers, emitted as analyzable host imports. */
+  dynamicImports: string[]
+  /** Whether the module reads `import.meta` (served by the host module). */
+  importMeta: boolean
+  /** Static `import.meta.hot` usages the host's HMR analysis must see. */
+  hotMarkers: string[]
 }
 
 /**
@@ -1089,6 +1101,45 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
     }
   }
   const modules = new Map<string, ModuleInfo>([[entryId, { id: entryId, absPath: absEntry, source, deps: [], imports }]])
+
+  // Host-facing facts the wrapper must restate as static syntax.
+  const dynamicImports: string[] = []
+  const hotMarkers: string[] = []
+  let importMeta = false
+  const literal = (node: types.Node | undefined): string | null =>
+    types.isStringLiteral(node) ? node.value
+      : types.isTemplateLiteral(node) && !node.expressions.length ? node.quasis[0].value.cooked ?? null : null
+  traverse(ast, {
+    CallExpression(p) {
+      if (types.isImport(p.node.callee)) {
+        const specifier = literal(p.node.arguments[0])
+        if (specifier !== null && !dynamicImports.includes(specifier)) dynamicImports.push(specifier)
+      }
+      // import.meta.hot.accept(deps?, callback?): Vite reads accepted
+      // dependencies lexically, so restate the literal dependency list.
+      const callee = p.node.callee
+      if (types.isMemberExpression(callee) && types.isIdentifier(callee.property, { name: 'accept' })
+        && types.isMemberExpression(callee.object) && types.isIdentifier(callee.object.property, { name: 'hot' })
+        && types.isMetaProperty(callee.object.object) && callee.object.object.meta.name === 'import') {
+        const first = p.node.arguments[0]
+        const deps = literal(first) !== null ? JSON.stringify(literal(first))
+          : types.isArrayExpression(first) && first.elements.every(item => literal(item ?? undefined) !== null)
+            ? JSON.stringify(first.elements.map(item => literal(item ?? undefined))) : ''
+        const marker = `import.meta.hot.accept(${deps})`
+        if (!hotMarkers.includes(marker)) hotMarkers.push(marker)
+      }
+    },
+    MetaProperty(p) {
+      if (p.node.meta.name !== 'import') return
+      importMeta = true
+      if (p.parentPath.isMemberExpression() && types.isIdentifier(p.parentPath.node.property, { name: 'hot' })
+        && !hotMarkers.includes('import.meta.hot')) hotMarkers.push('import.meta.hot')
+    },
+  })
+  // An accept marker already mentions import.meta.hot.
+  const plainHot = hotMarkers.indexOf('import.meta.hot')
+  if (plainHot >= 0 && hotMarkers.length > 1) hotMarkers.splice(plainHot, 1)
+
   const nativeOrder = nativeDependencyOrder(modules, entryId, entryDir)
   const hostStarExports: string[] = []
   const exports = collectModuleExports(modules, [entryId], new Set(), entryDir, hostStarExports).get(entryId)!
@@ -1121,7 +1172,7 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
   const instanceIdentifier = uniqueName('__moduleInstance')
   const hostImports = new Map(nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]))
   const transformed = transformModule(source, entryId, entryId, new Set(), entryDir, exports, notifyIdentifier,
-    registryIdentifier, exportsIdentifier, true, modules, hostImports, sourceMap ? filename : undefined)
+    registryIdentifier, exportsIdentifier, true, modules, hostImports, sourceMap ? filename : undefined, true)
   const namespaceInit = `${notifyIdentifier}.Object.create(null)`
   // The VM returns an instance record: the live namespace after
   // instantiation, and a function that evaluates the module body once.
@@ -1150,6 +1201,9 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
     hostStarExports,
     functionExports,
     varExports,
+    dynamicImports,
+    importMeta,
+    hotMarkers,
   }
 }
 

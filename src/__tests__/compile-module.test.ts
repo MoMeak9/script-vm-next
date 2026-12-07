@@ -182,6 +182,37 @@ describe('compileModule', () => {
     expect(vm).toEqual(native)
   })
 
+  it('reads import.meta from the host module', () => {
+    const { native, vm } = differential({
+      'sibling.mjs': 'export const sibling = true;\n',
+      'meta.mjs': [
+        'export const file = new URL(import.meta.url).pathname.split("/").pop();',
+        'export const sibling = new URL("./sibling.mjs", import.meta.url).pathname.split("/").pop();',
+        'export const resolved = import.meta.resolve("./sibling.mjs").split("/").pop();',
+        'export const same = () => import.meta === import.meta;',
+      ].join('\n'),
+      'main.mjs': "import * as meta from './meta.mjs';\n" + print('[meta.file, meta.sibling, meta.resolved, meta.same()]'),
+    }, ['meta.mjs'])
+    expect(native).toEqual({ status: 0, stdout: '["meta.mjs","sibling.mjs","sibling.mjs",true]', error: null })
+    expect(vm).toEqual(native)
+  })
+
+  it('spells literal dynamic imports and import.meta.hot use as static host syntax', () => {
+    const output = compileModule([
+      "export const load = () => import('./lazy.mjs');",
+      'export const loadTemplate = () => import(`./other.mjs`);',
+      'export const computed = name => import(name);',
+      "if (import.meta.hot) import.meta.hot.accept('./dep.mjs', () => {});",
+    ].join('\n'), { filename: 'hot.mjs' }).code
+    expect(output).toContain('case "./lazy.mjs": return import("./lazy.mjs");')
+    expect(output).toContain('case "./other.mjs": return import("./other.mjs");')
+    expect(output).toContain('return import(s);')
+    expect(output).toContain('if (false) { import.meta.hot.accept("./dep.mjs"); }')
+    expect(compileModule('import.meta.hot.accept();', { filename: 'self.mjs' }).code)
+      .toContain('if (false) { import.meta.hot.accept(); }')
+    expect(compileModule('export const x = 1;').code).not.toContain('import.meta')
+  })
+
   it('reads no files and validates its options', () => {
     const output = compileModule("import x from './does-not-exist.mjs';\nexport default x;\n", { filename: '/nowhere/entry.mjs' })
     expect(output.code).toContain('"./does-not-exist.mjs"')
@@ -190,7 +221,6 @@ describe('compileModule', () => {
     expect(() => compileModule("import data from './x.json' with { type: 'json' };")).toThrow(/Import attributes/)
     expect(() => compileModule('export {}', { externalizeAll: false as true })).toThrow(/externalizeAll/)
     expect(() => compileModule(42 as unknown as string)).toThrow(/Source must be a string/)
-    expect(() => compileModule('export const url = import.meta.url;')).toThrow(CompileError)
     expect(() => compileModule('await null; export const x = 1;')).toThrow(CompileError)
   })
 })
