@@ -81,7 +81,7 @@ try {
   }, null, 2))
   console.log('[package] Installing the actual tarball in an isolated production consumer.')
   await run(npm, [
-    'install', tarballPath, '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
+    'install', tarballPath, '@babel/core@7.29.17', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
     '--registry=https://registry.npmjs.org',
   ])
   const installedPackage = path.join(consumer, 'node_modules', manifest.name)
@@ -210,6 +210,20 @@ try {
     }
   `)
   await run(process.execPath, ['host-plugins.mjs'])
+  await writeFile(path.join(consumer, 'babel-plugin.mjs'), `
+    import assert from 'node:assert/strict';
+    import { createRequire } from 'node:module';
+    import { transformSync } from '@babel/core';
+    const require = createRequire(import.meta.url);
+    for (const api of [await import('@momeak/script-vm-next/babel'), require('@momeak/script-vm-next/babel')]) {
+      assert.equal(typeof api.default, 'function', 'babel default export');
+      const output = transformSync('export default 6 * 7;', {
+        filename: 'mod.mjs', sourceType: 'module', configFile: false, babelrc: false, plugins: [api.default],
+      });
+      assert.ok(output.code.includes('__scriptvmRun'), 'babel plugin virtualizes');
+    }
+  `)
+  await run(process.execPath, ['babel-plugin.mjs'])
 
   console.log('[package] Linking an ESM-only dependency from the installed production compiler.')
   const dependency = path.join(consumer, 'node_modules', 'scriptvm-fixture-state')

@@ -6,7 +6,7 @@ authority-id: method.build-tool-plugins
 
 # 构建工具插件规划 / Build-tool plugin roadmap
 
-本页是**设计与路线图**,跟踪 [issue #48](https://github.com/MoMeak9/script-vm-next/issues/48)。已交付:Phase 1(Vite、Rollup、webpack、esbuild、Rspack 五个宿主的 `mode: 'entry'`,以及文件 API 返回的 `watchFiles`)、Phase 0 全部三项(字符串级模块 API `compileModule()`、source map v3、共享运行时);它们的权威用法与适用范围见[项目 README](../README.md#build-tool-plugins-protected-entries)。以及 Phase 2(逐模块模式与 Vite dev HMR)。Babel 插件仍为计划状态,实现落地并通过下文验收前,不得宣称已支持。
+本页是**设计与路线图**,跟踪 [issue #48](https://github.com/MoMeak9/script-vm-next/issues/48)。已交付:Phase 1(Vite、Rollup、webpack、esbuild、Rspack 五个宿主的 `mode: 'entry'`,以及文件 API 返回的 `watchFiles`)、Phase 0 全部三项(字符串级模块 API `compileModule()`、source map v3、共享运行时);它们的权威用法与适用范围见[项目 README](../README.md#build-tool-plugins-protected-entries)。、Phase 2(逐模块模式与 Vite dev HMR)以及 Phase 3(Babel 插件)。全部阶段均已交付。
 
 目标:让 `@momeak/script-vm-next` 以插件形式进入主流构建流(Vite、webpack、Rollup、esbuild、Rspack、Babel),在构建期把选定的 JavaScript 模块虚拟化为字节码 + 运行时产物,而不要求使用方手写编译脚本。
 
@@ -84,9 +84,12 @@ authority-id: method.build-tool-plugins
 - 2026-12-07 本地一次运行(Node.js 22,单次冷进程构建,仅作量级参考):逐模块模式产物 Vite 98,900 B、Rollup 101,562 B、webpack 105,162 B、Rspack 105,194 B、esbuild 102,879 B,主要是共享的完整解释器(约 85 KB,只计一次)。
 - 边界:共享运行时固定为 full(逐模块构建无法在加载运行时前得知所有模块需求);`external` 仅用于入口模式;HMR 只在 Vite dev 中验证。
 
-### Phase 3 — Babel 插件(计划)
+### Phase 3 — Babel 插件(已交付)
 
 - 提供 `@momeak/script-vm-next/babel`,基于 Babel 本轮输入调用字符串模块编译能力;验证转换顺序、执行结果和上游 source map 的衔接。
+- 实现:`src/plugin/babel.ts` 是 Babel 7 插件(`@babel/core` 为可选 peer 依赖),在 `Program` 退出钩子中用 `@babel/generator` 生成当前已被前置插件/preset 改写后的模块源码,交给 `compileModule()`,再把产物解析后替换整个 program(以 per-file Symbol 标记避免二次访问)。选项 `runtime`/`debug`/`runtimeImport`。
+- 验收(`src/__tests__/babel-plugin.test.ts`):虚拟化后 import/export 仍为原生且执行结果正确;前置改名插件先运行(在 `Program` 退出时看到的是改写后的 AST,把读 `file.code` 的实现换成读原始源码则该用例失败);`runtimeImport` 导入共享运行时后执行正确;两轮 Babel(第一轮产出输入 map)后,最终 map 版本为 3、sources 为原文件,且每个被映射的生成位置都回溯到原文件。`pnpm test:package` 从 tarball 以 ESM/CJS 加载 `./babel` 并用真实 `@babel/core` 转换。
+- 边界:Babel 是整文件虚拟化,产物 map 回溯到原文件为行粒度(非字节码指令级);插件不提供 `include`/`exclude`,用 Babel 的 `overrides`/`test` 限定。
 
 ## 验收与边界
 
