@@ -58,7 +58,7 @@ and subprocess free.
 The file API result lists `watchFiles`: the entry, every inlined module, each
 native `file:` dependency whose module type was read, and the `package.json`
 files that decided package scope or package resolution. The
-[Vite plugin](../README.md#vite-plugin-protected-entries) registers them with
+[build-tool plugins](../README.md#build-tool-plugins-protected-entries) registers them with
 the host watcher. The resolver runs in a subprocess, so paths whose absence
 affected resolution (such as a nearer `node_modules` package created later) are
 not observed or listed.

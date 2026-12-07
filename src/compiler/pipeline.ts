@@ -65,6 +65,7 @@ export default function compile(
       basePath: options.basePath,
       sourceType: format === 'esm' ? 'module' : 'script',
       sourceMap: Boolean(options.sourcemap),
+      preserveExternals: Boolean(options.preserveExternals),
     }))
     codeToCompile = bundled.code
     exportNames = bundled.entryExports

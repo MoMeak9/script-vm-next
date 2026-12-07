@@ -119,6 +119,16 @@ describe('compile() watchFiles', () => {
     expect(readdirSync(source).filter(name => name.includes('.vm.'))).toEqual([])
   })
 
+  it('keeps preserved external specifiers verbatim without resolving them', () => {
+    const source = writeFixture()
+    writeFileSync(path.join(source, 'uses-external.mjs'), "import { value } from 'not-installed/sub?x';\nimport { leaf } from './leaf.mjs';\nexport default value + leaf;\n")
+    const entry = path.join(source, 'uses-external.mjs')
+    const output = compile(entry, null, { format: 'esm', external: ['not-installed/sub?x'], preserveExternals: true })
+    expect(output.code).toContain('from "not-installed/sub?x"')
+    expect(output.code).not.toMatch(/from "file:/)
+    expect(() => compile(entry, null, { format: 'esm', external: ['not-installed/sub?x'] })).toThrow(/Cannot resolve module/)
+  })
+
   it('lists the entry and its manifest for a program without imports', () => {
     const source = writeFixture()
     writeFileSync(path.join(source, 'script.js'), 'globalThis.__value = 1;\n')
@@ -221,6 +231,29 @@ describe('Vite plugin, entry mode', () => {
     expect(map.sourcesContent).toEqual(expect.arrayContaining([leafSource(1)]))
   }, 60_000)
 
+  it('selects entries with include and exclude patterns', async () => {
+    const source = writeFixture()
+    const nativeOut = temporaryDirectory('script-vm-vite-filter-native-')
+    await build(viteConfig(source, nativeOut, false))
+    const native = await execute(nativeOut)
+    const variants = [
+      { include: 'entry.mjs' },
+      { include: ['**/*.mjs'], exclude: [/entry\.mjs$/] },
+      { include: /leaf\.mjs$/ },
+    ]
+    for (const options of variants) {
+      const outDir = temporaryDirectory('script-vm-vite-filter-')
+      const config = viteConfig(source, outDir, false)
+      await build({ ...config, plugins: [scriptVmNext(options)] })
+      expect(readFileSync(path.join(outDir, 'entry.mjs'), 'utf8')).toContain('__scriptvmRun')
+      expect(await execute(outDir)).toEqual(native)
+    }
+    // Excluding the only selected entry leaves the build untouched.
+    const untouched = temporaryDirectory('script-vm-vite-filter-none-')
+    await build({ ...viteConfig(source, untouched, false), plugins: [scriptVmNext({ entries: 'entry.mjs', exclude: '*.mjs' })] })
+    expect(readFileSync(path.join(untouched, 'entry.mjs'), 'utf8')).not.toContain('__scriptvmRun')
+  }, 60_000)
+
   it('rejects missing entries and unimplemented modes', async () => {
     const source = writeFixture()
     const outDir = temporaryDirectory('script-vm-vite-error-')
@@ -230,5 +263,6 @@ describe('Vite plugin, entry mode', () => {
     })).rejects.toThrow(/entry 'missing\.mjs' does not exist/)
     expect(() => scriptVmNext({ entries: 'entry.mjs', mode: 'per-module' as 'entry' })).toThrow(/only 'entry' is supported/)
     expect(() => scriptVmNext({ entries: [] })).toThrow(/at least one entry/)
+    expect(() => scriptVmNext({ include: [42 as unknown as string] })).toThrow(/globs or regular expressions/)
   }, 60_000)
 })

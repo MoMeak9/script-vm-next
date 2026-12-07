@@ -22,6 +22,12 @@ export interface CompileOptions {
   runtime?: RuntimeMode
   bundle?: boolean
   external?: string[]
+  /**
+   * Keep `external` ESM specifiers verbatim in native imports instead of
+   * resolving them to absolute file URLs, so a host bundler can resolve,
+   * deduplicate or keep them external. They are not resolved at compile time.
+   */
+  preserveExternals?: boolean
   basePath?: string
   debug?: boolean
   /**

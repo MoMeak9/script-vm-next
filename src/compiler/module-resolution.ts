@@ -25,9 +25,15 @@ process.stdout.write(JSON.stringify(specifiers.map(specifier => {
 
 export function resolveStaticImports(
   specifiers: string[], importer: string, externals: Set<string>,
+  /** Keep explicit externals as written, for a host bundler to resolve. */
+  preserveExternals = false,
 ): Map<string, ResolvedImport> {
-  const unique = [...new Set(specifiers)]
-  if (!unique.length) return new Map()
+  const resolved = new Map<string, ResolvedImport>()
+  if (preserveExternals) {
+    for (const specifier of specifiers) if (externals.has(specifier)) resolved.set(specifier, { external: specifier })
+  }
+  const unique = [...new Set(specifiers)].filter(specifier => !resolved.has(specifier))
+  if (!unique.length) return new Map(specifiers.filter(item => resolved.has(item)).map(item => [item, resolved.get(item)!]))
   let results: Array<{ url?: string; error?: string; code?: string }>
   try {
     const response = execFileSync(process.execPath, [
@@ -46,7 +52,6 @@ export function resolveStaticImports(
     Object.defineProperty(failure, 'cause', { value: error, configurable: true })
     throw failure
   }
-  const resolved = new Map<string, ResolvedImport>()
   unique.forEach((specifier, index) => {
     const result = results[index]
     if (result.code === 'ERR_UNSUPPORTED_DIR_IMPORT' && (specifier.startsWith('./') || specifier.startsWith('../'))) {
@@ -91,7 +96,8 @@ export function resolveStaticImports(
       resolved.set(specifier, { filename: canonical })
     }
   })
-  return resolved
+  // Preserve source order: native evaluation order follows it.
+  return new Map(specifiers.filter(item => resolved.has(item)).map(item => [item, resolved.get(item)!]))
 }
 
 /**

@@ -80,7 +80,7 @@ const code = transform('./input.js', { format: 'iife' })
 
 `compile(inputPath, outputPath?, options?)` 和 `transform(inputPath, options?)` 都以文件路径作为输入。`transform` 返回生成代码字符串；`compile` 返回与源码 API 相同的 `{ code, artifact }` 结构。省略 `outputPath` 时，会根据最终格式在输入文件旁写入 `.vm.js`、`.vm.mjs` 或 `.vm.cjs` 文件；传入 `null` 则不写文件。
 
-文件 API 支持 `format: 'auto' | 'iife' | 'esm' | 'cjs'`、`runtime: 'auto' | 'full'`（默认为 `auto`）、`bundle`（默认为 `true`）、`external: string[]`、`debug` 和 `sourcemap`。自动格式检测会结合文件扩展名与模块语法。模块加载和输出格式的当前边界见[兼容性矩阵（英文）](docs/compatibility.md)。预留的 `obfuscate` 选项尚未实现，传入后会被拒绝。
+文件 API 支持 `format: 'auto' | 'iife' | 'esm' | 'cjs'`、`runtime: 'auto' | 'full'`（默认为 `auto`）、`bundle`（默认为 `true`）、`external: string[]`、`preserveExternals`（把 `external` 中的 ESM specifier 原样保留，而不解析为绝对文件 URL，交给宿主打包器处理）、`debug` 和 `sourcemap`。自动格式检测会结合文件扩展名与模块语法。模块加载和输出格式的当前边界见[兼容性矩阵（英文）](docs/compatibility.md)。预留的 `obfuscate` 选项尚未实现，传入后会被拒绝。
 
 传入 `sourcemap: true` 时，返回值的 `map` 中带有 source map v3。映射覆盖序列化程序中每条字节码指令的起点：每个起点都对应它所编译自的语句或表达式在原文件中的行列，覆盖入口和所有被内联的模块。解释器与包装代码不参与映射，因此调试器无法按原始源码单步执行。写出输出文件时，map 以 `<output>.map` 写在旁边，sources 使用相对路径，输出末尾附 `sourceMappingURL` 注释。`compileSource` 和 `compileModule` 也接受 `sourcemap` 选项，以 `filename` 作为来源。VM 抛出的异常栈暂不报告原始位置。
 
@@ -118,7 +118,7 @@ const runtime = createSharedRuntime({
 
 传入 `sharedRuntime: 'import'` 时，模块从 `runtimeImport`（原样保留）导入 `__scriptvmRun`，不再内嵌解释器；每个模块仍保留自己的字节码、作用域和导出回调。`createSharedRuntime({ runtime: 'full' })` 以 ES 模块形式返回完整解释器；`runtime: 'auto'` 按传入的 `artifact.runtimeRequirements` 并集组装（也可用 `mergeRuntimeRequirements()` 计算），需要传入所有导入它的模块的需求。若某个模块需要共享运行时缺少的能力，会在其代码执行前抛错并指出缺少的能力。这一 API 是计划中逐模块构建模式的基础，见[构建工具插件规划](docs/build-tool-plugins.md)。
 
-## Vite 插件：受保护入口
+## 构建工具插件：受保护入口
 
 ```js
 // vite.config.mjs
@@ -129,15 +129,18 @@ export default {
 }
 ```
 
-`scriptVmNext({ entries, runtime?, external?, debug?, sourcemap? })` 按 Vite root 解析所列的磁盘入口，并在 Vite 加载这些入口时接管它们：调用 `compile(entry, null, { format: 'esm', runtime, external, debug, sourcemap })`，把返回的 ESM 代码作为该模块交给 Vite，不会在源码旁写入任何文件。每个入口连同文件 API 内联的依赖一起虚拟化；`watchFiles` 中的每个路径都会注册到宿主 watcher，因此在 `vite build --watch` 中，被内联的依赖或相关 `package.json` 变化时入口会自动重建。同一构建进程内，只有 `watchFiles` 中某个文件的内容变化时才会重新编译该入口。构建中的其他模块保持不变。
+每个宿主都有同一插件的入口：`@momeak/script-vm-next/vite`、`/rollup`、`/webpack`、`/esbuild` 和 `/rspack` 都导出 `scriptVmNext`（也是默认导出），放进宿主配置的 `plugins` 数组即可（webpack 与 Rspack 同样是配置里的 `plugins: [scriptVmNext(options)]`）。
 
-首个版本只提供 `mode: 'entry'`，适用范围如下：
+`scriptVmNext({ entries?, include?, exclude?, runtime?, external?, debug?, sourcemap? })` 在宿主加载选中的磁盘入口时接管它们：调用 `compile(entry, null, { format: 'esm', runtime, external, debug, sourcemap })`，把返回的 ESM 代码作为该模块交给宿主，不会在源码旁写入任何文件。`entries` 列出相对宿主 root 的入口文件；`include` 额外选中所有匹配 glob（相对 root）或正则（匹配绝对路径）、且扩展名为 `.js`/`.mjs`/`.cjs`/`.ts` 等的已加载模块；`exclude` 排除匹配项，包括 `entries` 中列出的入口。每个入口连同文件 API 内联的依赖一起虚拟化，`watchFiles` 中的每个路径都会注册到宿主 watcher（esbuild 通过 `watchFiles` 接收），因此 watch 构建中被内联的依赖或相关 `package.json` 变化时入口会自动重建。编译结果在进程内按编译器版本、选项和输入内容缓存。构建中的其他模块保持不变。
 
-- 受保护入口内部的 import 沿用文件 API 的 Node 解析规则，而不是宿主的解析。Vite `resolve.alias`、虚拟模块，以及转换源码的插件或 loader（TypeScript、JSX、CSS 导入等）不作用于入口及其内联依赖。
-- CommonJS 文件、`node:` 内置模块和 `external` 指定的模块保留为原生 import，由宿主解析和打包。
-- 插件把编译器的 source map 交给 Vite（选项 `sourcemap`，默认 `true`），开启 `build.sourcemap` 时产物 map 可把字节码指令映射回入口及其内联依赖。
-- 已用同一 fixture 对比开启与关闭插件的产物，验证 Vite 生产构建与 `vite build --watch`。Rollup、webpack、esbuild、Rspack、Babel 适配、逐模块虚拟化和开发服务器 HMR 见[构建工具插件规划](docs/build-tool-plugins.md)。
-- 插件依赖 [unplugin](https://github.com/unjs/unplugin)，需要 Node.js ^20.19 或 >=22.12，与 Vite 7 及以上版本一致。
+`external` 中的 specifier 按源码原样保留为原生 import，由宿主解析：在宿主中把同名依赖也标为 external，即可与应用其余部分共享同一实例；也可以让宿主把它打包进来。插件会把编译器的 source map 交给宿主（选项 `sourcemap`，默认 `true`）。
+
+当前版本只提供 `mode: 'entry'`，适用范围如下：
+
+- 受保护入口内部的 import 沿用文件 API 的 Node 解析规则，而不是宿主的解析。宿主 alias、虚拟模块，以及转换源码的插件或 loader（TypeScript、JSX、CSS 导入等）不作用于入口及其内联依赖。
+- CommonJS 文件和 `node:` 内置模块保留为原生 import，由宿主解析和打包。同一模块中，若宿主 external 出现在内联依赖的 import 之后，会因改变求值顺序而被拒绝；请把它放在前面导入。
+- `pnpm test:plugins` 在独立项目中把打包出的 tarball 与 Vite 8.3.2、Rollup 4.68.8、webpack 5.113.0、Rspack 2.3.3、esbuild 0.28.2 一起安装，对每个宿主分别开启和关闭插件构建同一 fixture，比较导出与副作用；验证 external 依赖与普通模块共享同一实例、产物搬到其他目录后仍能运行，并把产物字节数与构建耗时记录到 `artifacts/plugin-hosts.json`；另验证 esbuild watch 重建。`vite build --watch` 由单元测试覆盖。逐模块虚拟化、开发服务器 HMR 和 Babel 插件见[构建工具插件规划](docs/build-tool-plugins.md)。
+- 插件依赖 [unplugin](https://github.com/unjs/unplugin)，需要 Node.js ^20.19 或 >=22.12。
 
 ## 命令行
 
@@ -168,6 +171,7 @@ pnpm lint
 pnpm typecheck
 pnpm test:unit
 pnpm test:package
+pnpm test:plugins
 pnpm exec playwright install chromium
 pnpm test:e2e
 ```
