@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import compile from '../compiler/pipeline'
 import { scriptVmNext } from '../plugin/vite'
+import { perModuleCompileCount } from '../plugin/unplugin'
 
 interface WatcherEvent { code: string; error?: unknown }
 interface Watcher {
@@ -261,8 +262,91 @@ describe('Vite plugin, entry mode', () => {
       ...viteConfig(source, outDir, false),
       plugins: [scriptVmNext({ entries: 'missing.mjs' })],
     })).rejects.toThrow(/entry 'missing\.mjs' does not exist/)
-    expect(() => scriptVmNext({ entries: 'entry.mjs', mode: 'per-module' as 'entry' })).toThrow(/only 'entry' is supported/)
+    expect(() => scriptVmNext({ entries: 'entry.mjs', mode: 'bundle' as 'entry' })).toThrow(/use 'entry' or 'per-module'/)
     expect(() => scriptVmNext({ entries: [] })).toThrow(/at least one entry/)
     expect(() => scriptVmNext({ include: [42 as unknown as string] })).toThrow(/globs or regular expressions/)
+  }, 60_000)
+})
+
+describe('Vite plugin, per-module mode', () => {
+  function writePerModuleFixture(): string {
+    const source = temporaryDirectory('script-vm-vite-module-')
+    const files: Record<string, string> = {
+      'package.json': JSON.stringify({ name: 'per-module-fixture', private: true, type: 'module' }),
+      // Protected modules import ordinary ones and vice versa.
+      'src/rates.mjs': "import { base } from './plain.mjs';\nglobalThis.__vmPluginEffects.push('rates');\nexport let rate = base * 2;\nexport function bump() { rate++; }\n",
+      'src/plain.mjs': "globalThis.__vmPluginEffects.push('plain');\nexport const base = 3;\nexport { describe } from './label.mjs';\n",
+      'src/label.mjs': "export function describe(value) { return 'value:' + value; }\n",
+      'src/lazy.mjs': "export const lazy = 'lazy-' + 42;\n",
+      'src/main.mjs': [
+        "import { rate, bump } from './rates.mjs';",
+        "import { describe } from './plain.mjs';",
+        "globalThis.__vmPluginEffects.push('main');",
+        'const before = rate; bump();',
+        "export const load = () => import('./lazy.mjs').then(module => module.lazy);",
+        'export default [before, rate, describe(rate)];',
+      ].join('\n'),
+    }
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(source, name)), { recursive: true })
+      writeFileSync(path.join(source, name), text)
+    }
+    return source
+  }
+
+  const moduleConfig = (source: string, outDir: string, plugin: unknown) => ({
+    root: source, configFile: false as const, logLevel: 'silent' as const,
+    plugins: plugin ? [plugin] : [],
+    build: {
+      outDir, emptyOutDir: true, minify: false,
+      lib: { entry: path.join(source, 'src/main.mjs'), formats: ['es' as const], fileName: () => 'main.mjs' },
+    },
+  })
+
+  async function executeModule(outDir: string) {
+    effectsHost.__vmPluginEffects = []
+    const module = await import(/* @vite-ignore */ `${pathToFileURL(path.join(outDir, 'main.mjs')).href}?run=${importCounter++}`)
+    const result = { default: module.default, lazy: await module.load(), effects: effectsHost.__vmPluginEffects }
+    delete effectsHost.__vmPluginEffects
+    return result
+  }
+
+  it('virtualizes selected modules that import and are imported by ordinary modules', async () => {
+    const source = writePerModuleFixture()
+    const nativeOut = temporaryDirectory('script-vm-vite-module-native-')
+    const vmOut = temporaryDirectory('script-vm-vite-module-vm-')
+    await build(moduleConfig(source, nativeOut, null))
+    await build(moduleConfig(source, vmOut, scriptVmNext({ mode: 'per-module', include: ['src/**/*.mjs'], exclude: ['src/plain.mjs'] })))
+
+    const native = await executeModule(nativeOut)
+    expect(native).toEqual({ default: [6, 7, 'value:7'], lazy: 'lazy-42', effects: ['plain', 'rates', 'main'] })
+    expect(await executeModule(vmOut)).toEqual(native)
+
+    const outputs = readdirSync(vmOut).filter(name => name.endsWith('.mjs') || name.endsWith('.js'))
+    const code = outputs.map(name => readFileSync(path.join(vmOut, name), 'utf8')).join('\n')
+    // One shared interpreter for all protected modules.
+    expect(code.split('var OPCODES = ').length - 1).toBe(1)
+    // The literal dynamic import stayed analyzable: the host emitted a chunk.
+    // The lazy module is itself protected: its constant pool holds "lazy-".
+    const lazyChunk = outputs.find(name => name !== 'main.mjs' && readFileSync(path.join(vmOut, name), 'utf8').includes('"lazy-"'))
+    expect(outputs.length).toBeGreaterThan(1)
+    expect(lazyChunk).toBeDefined()
+    expect(readFileSync(path.join(vmOut, 'main.mjs'), 'utf8')).toContain(`import("./${lazyChunk}")`)
+  }, 60_000)
+
+  it('recompiles only changed modules and can embed a runtime per module', async () => {
+    const source = writePerModuleFixture()
+    const plugin = scriptVmNext({ mode: 'per-module', include: 'src/rates.mjs', sharedRuntime: false })
+    const first = perModuleCompileCount()
+    const outDir = temporaryDirectory('script-vm-vite-module-cache-')
+    await build(moduleConfig(source, outDir, plugin))
+    expect(perModuleCompileCount() - first).toBe(1)
+    await build(moduleConfig(source, outDir, plugin))
+    expect(perModuleCompileCount() - first).toBe(1)
+    writeFileSync(path.join(source, 'src/rates.mjs'), readFileSync(path.join(source, 'src/rates.mjs'), 'utf8').replace('base * 2', 'base * 3'))
+    await build(moduleConfig(source, outDir, plugin))
+    expect(perModuleCompileCount() - first).toBe(2)
+    expect((await executeModule(outDir)).default).toEqual([9, 10, 'value:10'])
+    expect(() => scriptVmNext({ mode: 'per-module', include: '*.mjs', external: ['x'] })).toThrow(/external/)
   }, 60_000)
 })

@@ -71,5 +71,6 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     moduleInstance: { functionExports: linked.functionExports, varExports: linked.varExports },
     sourceMap: options.sourcemap ? { inputMap: linked.map } : undefined,
     sharedRuntime: options.sharedRuntime ? { specifier: options.runtimeImport! } : undefined,
+    hostModule: { dynamicImports: linked.dynamicImports, importMeta: linked.importMeta, hotMarkers: linked.hotMarkers },
   })
 }

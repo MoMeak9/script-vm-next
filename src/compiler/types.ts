@@ -87,6 +87,11 @@ export interface ProgramArtifact {
   moduleInstance?: { functionExports: string[]; varExports: string[] }
   /** Import the interpreter from a shared runtime module instead of embedding it. */
   sharedRuntime?: { specifier: string }
+  /**
+   * compileModule facts restated as static host syntax: literal `import()`
+   * specifiers, whether `import.meta` is read, and `import.meta.hot` markers.
+   */
+  hostModule?: { dynamicImports: string[]; importMeta: boolean; hotMarkers: string[] }
   debugInfo?: {
     instructions: string[]
   }

@@ -99,7 +99,7 @@ const { code } = compileModule(
 
 `compileModule(source, options?)` virtualizes one ES module given as text and returns ESM `{ code, artifact }`. It reads no files, runs no resolver, and does not execute the input; `filename` labels diagnostics and need not exist. Every dependency stays a native import with its original specifier (relative paths, aliases and queries included) in source order, including side-effect imports, so a build tool's resolver links it (`externalizeAll`, the only mode). `export * from` and re-exports of imported bindings are linked natively by the host. Local exports are live bindings of the VM module, and missing named imports remain native link-time `SyntaxError`s.
 
-In a cycle between native and virtualized modules, the result follows native ESM instantiation: exported function declarations can be called before the module evaluates (the first call instantiates the VM module), `export var` reads `undefined`, and other exports throw `ReferenceError` while uninitialized. An exported function captured before that first call is a forwarding wrapper rather than the VM function itself. While the VM module body is still evaluating, a native module calling back into it reads its `let`, `const`, `class` and `var` exports as `undefined` until the body completes. Options are `filename`, `runtime: 'auto' | 'full'`, `debug`, `sourcemap`, and `externalizeAll: true`. Import attributes, `import.meta` and top-level `await` are not supported.
+In a cycle between native and virtualized modules, the result follows native ESM instantiation: exported function declarations can be called before the module evaluates (the first call instantiates the VM module), `export var` reads `undefined`, and other exports throw `ReferenceError` while uninitialized. An exported function captured before that first call is a forwarding wrapper rather than the VM function itself. While the VM module body is still evaluating, a native module calling back into it reads its `let`, `const`, `class` and `var` exports as `undefined` until the body completes. Options are `filename`, `runtime: 'auto' | 'full'`, `debug`, `sourcemap`, and `externalizeAll: true`. `import.meta` is the host module's own object (so `import.meta.url`, `import.meta.resolve` and a build tool's `import.meta.hot` work), literal `import('./x.js')` calls are emitted as native `import()` expressions that a bundler can analyze and split, and each module keeps its own dynamic-import hook. Import attributes and top-level `await` are not supported.
 
 By default each result embeds its own interpreter. Modules compiled for one build can instead share a single interpreter:
 
@@ -135,11 +135,21 @@ The same plugin is available for each host: `@momeak/script-vm-next/vite`, `/rol
 
 `external` specifiers stay native imports written exactly as in the source, so the host resolves them: mark the same names external in the host to keep one shared instance with the rest of the application, or let the host bundle them. The plugin passes the compiler's source map to the host (`sourcemap`, default `true`).
 
-This release provides `mode: 'entry'` only, with these boundaries:
+### Per-module mode
+
+```js
+scriptVmNext({ mode: 'per-module', include: ['src/secure/**/*.js'] })
+```
+
+`mode: 'per-module'` virtualizes each selected module separately with `compileModule()` in the host's transform step, after the host's own transforms (TypeScript, JSX, define replacement), so the host resolves and links every import: protected and ordinary modules import each other, literal dynamic `import()` stays analyzable and produces chunks, and tree shaking applies to the boundaries between modules. By default all protected modules import one shared full interpreter from a virtual module (`sharedRuntime: false` embeds an assembled interpreter per module instead). Results are cached by host module id, source hash and options, so unchanged modules are not recompiled. In the Vite dev server, a protected module behaves like any other module for HMR: an ordinary module can accept its updates, and a protected module can call `import.meta.hot.accept()` itself. `external` applies only to entry mode.
+
+### Boundaries
+
+The entry-mode boundaries are:
 
 - Imports inside a protected entry use the file API's Node resolution, not the host's. Host aliases, virtual modules, and plugins or loaders that transform sources (TypeScript, JSX, CSS imports) do not apply to the entry or its inlined dependencies.
 - CommonJS files and `node:` builtins remain native imports that the host resolves and bundles. A host external that appears after an inlined import in the same module is rejected because it would change evaluation order; import it first.
-- `pnpm test:plugins` installs the packed tarball with Vite 8.3.2, Rollup 4.68.8, webpack 5.113.0, Rspack 2.3.3 and esbuild 0.28.2 in an independent consumer. For each host it builds one fixture with and without the plugin and compares exports and side effects. It checks that an external dependency stays a single instance shared with ordinary modules and that the output still runs after relocation, and it records output bytes and build times in `artifacts/plugin-hosts.json`. It also checks an esbuild watch rebuild. `vite build --watch` is covered by the unit suite. Per-module virtualization, dev-server HMR and the Babel plugin are planned in the [build-tool plugin roadmap](docs/build-tool-plugins.md) (Simplified Chinese).
+- `pnpm test:plugins` installs the packed tarball with Vite 8.3.2, Rollup 4.68.8, webpack 5.113.0, Rspack 2.3.3 and esbuild 0.28.2 in an independent consumer. For each host it builds one fixture with and without the plugin and compares exports and side effects. It checks that an external dependency stays a single instance shared with ordinary modules and that the output still runs after relocation, and it records output bytes and build times in `artifacts/plugin-hosts.json`. It also checks an esbuild watch rebuild. `vite build --watch` is covered by the unit suite. Every host also builds the fixture in per-module mode. A Playwright test drives Vite dev HMR in Chromium. The Babel plugin is planned in the [build-tool plugin roadmap](docs/build-tool-plugins.md) (Simplified Chinese).
 - The plugins depend on [unplugin](https://github.com/unjs/unplugin) and need Node.js ^20.19 or >=22.12.
 
 ## CLI

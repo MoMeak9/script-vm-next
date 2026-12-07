@@ -92,6 +92,17 @@ function sharedRuntimeBinding(artifact: ProgramArtifact): string {
 })(__vm_runtime_run, __vm_runtime_capabilities(), ${JSON.stringify(analyzeRuntimeRequirements(artifact))});`
 }
 
+/**
+ * `import()` inside the VM. Literal specifiers from compileModule are spelled
+ * out as native `import("…")` calls so host bundlers can analyze and rewrite
+ * them; other values fall back to a dynamic `import(value)`.
+ */
+function dynamicImportFunction(artifact: ProgramArtifact): string {
+  const cases = (artifact.hostModule?.dynamicImports ?? [])
+    .map(specifier => `case ${JSON.stringify(specifier)}: return import(${JSON.stringify(specifier)});`)
+  return `function(s) { switch (s) { ${cases.join(' ')} } return import(s); }`
+}
+
 export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode = 'auto'): string {
   const runtime = artifact.sharedRuntime ? sharedRuntimeBinding(artifact) : generateRuntimeSource(artifact, runtimeMode)
   const metadata = serializeArtifact(artifact)
@@ -141,6 +152,7 @@ __vm_bridge.namespace = (function(Object, Proxy, Reflect, toStringTag) {
     });
   };
 })(Object, Proxy, Reflect, Symbol.toStringTag);
+__vm_bridge.meta = ${artifact.hostModule?.importMeta ? 'import.meta' : 'undefined'};
 __vm_bridge.imports = [${(artifact.hostImports ?? []).map((_, index) => `__vm_import_${index}`).join(', ')}];
 var __vm_hasGlobal = Reflect.has, __vm_getGlobal = Reflect.get, __vm_ReferenceError = ReferenceError;
 __vm_bridge.getGlobal = function(name, allowMissing) {
@@ -149,16 +161,22 @@ __vm_bridge.getGlobal = function(name, allowMissing) {
 };
 var __vm_scope = new Proxy(__vm_global, { get: function(target, key) {
   if (key === ${JSON.stringify(artifact.notifyIdentifier)}) return __vm_bridge;
+  if (key === '__vm_import' && __vm_dynamicImport) return __vm_dynamicImport;
   return __vm_getGlobal(target, key);
 }, has: function(target, key) {
-  return key === ${JSON.stringify(artifact.notifyIdentifier)} || __vm_hasGlobal(target, key);
+  return key === ${JSON.stringify(artifact.notifyIdentifier)} || key === '__vm_import' && Boolean(__vm_dynamicImport) || __vm_hasGlobal(target, key);
 } });`
     : 'var __vm_scope = __vm_global;'
   const invocation = `(function(__vm_notify){${JS_PREAMBLE}
 __vm_global.require = typeof require !== 'undefined' ? require : __vm_global.require;
 __vm_global.module = typeof module !== 'undefined' ? module : __vm_global.module;
 __vm_global.exports = typeof exports !== 'undefined' ? exports : __vm_global.exports;
-${analyzeRuntimeRequirements(artifact).needsDynamicImport ? '__vm_global.__vm_import = function(s) { return import(s) };' : ''}
+${analyzeRuntimeRequirements(artifact).needsDynamicImport
+    // A module scope keeps its own hook, so modules resolve relative to themselves.
+    ? artifact.notifyIdentifier
+      ? `var __vm_dynamicImport = ${dynamicImportFunction(artifact)};`
+      : `__vm_global.__vm_import = ${dynamicImportFunction(artifact)};`
+    : 'var __vm_dynamicImport;'}
 ${scope}
 ${runtime}
 return __scriptvmRun(${metadata}, __vm_scope);
@@ -186,7 +204,9 @@ return __scriptvmRun(${metadata}, __vm_scope);
     const body = artifact.moduleInstance
       ? wrapAsInstanceESM(invocation, local, artifact.moduleInstance)
       : wrapAsESM(invocation, local)
-    return [...runtimeImport, ...imports, ...forwards, ...stars, body].join('\n')
+    // Never executed: lets host HMR analysis see this module's import.meta.hot use.
+    const hot = (artifact.hostModule?.hotMarkers ?? []).map(marker => `if (false) { ${marker}; }`)
+    return [...runtimeImport, ...imports, ...forwards, ...stars, body, ...hot].join('\n')
   }
   if (artifact.format === 'cjs') {
     return wrapAsCJS(invocation, artifact.exportNames)
