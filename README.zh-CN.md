@@ -116,9 +116,18 @@ const runtime = createSharedRuntime({
 })
 ```
 
-传入 `sharedRuntime: 'import'` 时，模块从 `runtimeImport`（原样保留）导入 `__scriptvmRun`，不再内嵌解释器；每个模块仍保留自己的字节码、作用域和导出回调。`createSharedRuntime({ runtime: 'full' })` 以 ES 模块形式返回完整解释器；`runtime: 'auto'` 按传入的 `artifact.runtimeRequirements` 并集组装（也可用 `mergeRuntimeRequirements()` 计算），需要传入所有导入它的模块的需求。若某个模块需要共享运行时缺少的能力，会在其代码执行前抛错并指出缺少的能力。这一 API 是计划中逐模块构建模式的基础，见[构建工具插件规划](docs/build-tool-plugins.md)。
+传入 `sharedRuntime: 'import'` 时，各模块从 `runtimeImport` 导入解释器，分别保留自己的字节码、作用域和导出回调。`createSharedRuntime()` 默认生成 `full` 运行时。使用 `auto` 时，请传入**所有导入该运行时的模块**的需求。编译器按需求并集组装解释器，也可用 `mergeRuntimeRequirements()` 自行计算并集。若缺少所需能力，模块会在执行模块体之前报错并指出缺少项。[逐模块插件](#逐模块模式)默认自动管理一份共享的 `full` 运行时。
 
 ## 构建工具插件：受保护入口
+
+Vite、Rollup、webpack、esbuild 和 Rspack 均支持两种模式。选择时先确定由谁解析依赖。
+
+| 模式 | 适用场景 | 运行时 |
+| --- | --- | --- |
+| `entry`（默认） | 磁盘入口及其依赖可以沿用文件 API 的 Node 解析规则 | 每个受保护入口内嵌一份解释器，默认 `auto` |
+| [`per-module`](#逐模块模式) | 依赖宿主解析别名、拆分动态导入，或需要 Vite 开发服务器热更新 | 默认共享一份 `full` 解释器 |
+
+从 `@momeak/script-vm-next/vite`、`/rollup`、`/webpack`、`/esbuild` 或 `/rspack` 导入 `scriptVmNext`（具名或默认导出），放入宿主配置的 `plugins` 数组。五个适配器共用 [unplugin](https://github.com/unjs/unplugin)，需要 Node.js `^20.19.0 || >=22.12.0`。可参考[各宿主配置](scripts/plugin-hosts/run.mjs)和[插件集成指南](docs/build-tool-plugins.md)。
 
 ```js
 // vite.config.mjs
@@ -129,37 +138,45 @@ export default {
 }
 ```
 
-每个宿主都有同一插件的入口：`@momeak/script-vm-next/vite`、`/rollup`、`/webpack`、`/esbuild` 和 `/rspack` 都导出 `scriptVmNext`（也是默认导出），放进宿主配置的 `plugins` 数组即可（webpack 与 Rspack 同样是配置里的 `plugins: [scriptVmNext(options)]`）。
+两种模式都至少要设置 `entries` 或 `include` 之一，也可以同时使用。它们从宿主已加载的文件中选择目标。相对路径和 glob 在 Vite 中以 `root` 为基准，在其他宿主中以当前工作目录为基准。`include` 匹配扩展名为 `.js`、`.mjs`、`.cjs`、`.ts`、`.mts`、`.cts` 的文件。正则表达式匹配绝对路径。`exclude` 优先级最高，可以排除显式列出的入口。插件默认向宿主传递 source map（`sourcemap: false` 可关闭）。如需输出 map 文件，还要在宿主中开启相应选项。
 
-`scriptVmNext({ entries?, include?, exclude?, runtime?, external?, debug?, sourcemap? })` 在宿主加载选中的磁盘入口时接管它们：调用 `compile(entry, null, { format: 'esm', runtime, external, debug, sourcemap })`，把返回的 ESM 代码作为该模块交给宿主，不会在源码旁写入任何文件。`entries` 列出相对宿主 root 的入口文件；`include` 额外选中所有匹配 glob（相对 root）或正则（匹配绝对路径）、且扩展名为 `.js`/`.mjs`/`.cjs`/`.ts` 等的已加载模块；`exclude` 排除匹配项，包括 `entries` 中列出的入口。每个入口连同文件 API 内联的依赖一起虚拟化，`watchFiles` 中的每个路径都会注册到宿主 watcher（esbuild 通过 `watchFiles` 接收），因此 watch 构建中被内联的依赖或相关 `package.json` 变化时入口会自动重建。编译结果在进程内按编译器版本、选项和输入内容缓存。构建中的其他模块保持不变。
+### 入口模式
 
-`external` 中的 specifier 按源码原样保留为原生 import，由宿主解析：在宿主中把同名依赖也标为 external，即可与应用其余部分共享同一实例；也可以让宿主把它打包进来。插件会把编译器的 source map 交给宿主（选项 `sourcemap`，默认 `true`）。
+宿主加载入口时，插件调用 `compile(entry, null, …)` 并返回 ESM，源码目录中不会产生额外文件。编译器按[文件 API 的解析规则](docs/static-module-linking.md)内联依赖，宿主别名、虚拟模块和上游 loader 不作用于这部分代码。输入须为可直接编译的 JavaScript。即使某个文件被排除在入口选择之外，编译器仍可能将它作为依赖内联。
+
+用 `external: ['shared-state']` 将完全匹配的导入路径原样交给宿主解析。在宿主中也将它标为外部依赖，搬迁产物后仍可与应用共享同一份包实例。CommonJS 依赖和 Node 内置模块也保留为原生导入。为保持求值顺序，请先导入宿主依赖，再导入内联依赖。
+
+插件通过 `watchFiles` 将编译器输入注册到宿主的监听器。内联依赖或参与解析的 `package.json` 变化后，入口缓存失效。缓存还会检查编译器版本和选项。
 
 ### 逐模块模式
 
 ```js
-scriptVmNext({ mode: 'per-module', include: ['src/secure/**/*.js'] })
+scriptVmNext({
+  mode: 'per-module',
+  include: ['src/secure/**/*.js'],
+  exclude: ['**/*.test.js'],
+})
 ```
 
-`mode: 'per-module'` 在宿主的 transform 阶段、宿主自身的转换（TypeScript、JSX、define 替换）之后，用 `compileModule()` 逐个虚拟化选中的模块，所有 import 由宿主解析和链接：受保护模块与普通模块可以互相导入，字面量动态 `import()` 仍可被分析并生成 chunk，模块边界之间照常 tree-shaking。默认所有受保护模块从一个虚拟模块导入同一份完整解释器（`sharedRuntime: false` 则每个模块内嵌按需组装的解释器）。编译结果按宿主模块 ID、源码 hash 和选项缓存，未改动的模块不会重新编译。在 Vite 开发服务器中，受保护模块参与 HMR 的方式与普通模块相同：普通模块可以接受它的更新，受保护模块也可以自己调用 `import.meta.hot.accept()`。`external` 只适用于入口模式。
+插件对每个选中模块调用 `compileModule()`。如有 TypeScript 或 JSX 语法，请先由宿主将其转换为 JavaScript。宿主负责链接受保护模块与普通模块之间的导入，也能分析 `import('./lazy.js')` 这样的字面量动态导入并拆分 chunk。外部依赖请在宿主中配置，向此模式的插件传入 `external` 会报错。
 
-### 适用范围
+默认情况下，受保护模块从同一个虚拟模块导入完整解释器。若需要每个模块各自内嵌解释器，设置 `sharedRuntime: false`，再选择 `runtime: 'auto'`（默认）或 `'full'`。缓存键包含宿主模块 ID、源码哈希、编译器版本和选项。
 
-入口模式的适用范围如下：
-
-- 受保护入口内部的 import 沿用文件 API 的 Node 解析规则，而不是宿主的解析。宿主 alias、虚拟模块，以及转换源码的插件或 loader（TypeScript、JSX、CSS 导入等）不作用于入口及其内联依赖。
-- CommonJS 文件和 `node:` 内置模块保留为原生 import，由宿主解析和打包。同一模块中，若宿主 external 出现在内联依赖的 import 之后，会因改变求值顺序而被拒绝；请把它放在前面导入。
-- `pnpm test:plugins` 在独立项目中把打包出的 tarball 与 Vite 8.3.2、Rollup 4.68.8、webpack 5.113.0、Rspack 2.3.3、esbuild 0.28.2 一起安装，对每个宿主分别开启和关闭插件构建同一 fixture，比较导出与副作用；验证 external 依赖与普通模块共享同一实例、产物搬到其他目录后仍能运行，并把产物字节数与构建耗时记录到 `artifacts/plugin-hosts.json`；另验证 esbuild watch 重建。`vite build --watch` 由单元测试覆盖。每个宿主还以逐模块模式构建同一 fixture；Vite dev HMR 由 Playwright 在 Chromium 中验证。
+Vite 开发服务器支持父模块接受受保护子模块的更新，也支持受保护模块通过 `import.meta.hot.accept()` 自行接受更新。[浏览器测试](demo/e2e/plugin-hmr.spec.ts)覆盖了这两种情况。[集成测试](scripts/test-plugins.mjs)在五个宿主上分别构建两种模式，并将产物字节数和构建耗时记录到 `artifacts/plugin-hosts.json`。watch 自动重建已在 Vite 和 esbuild 上验证。
 
 ## Babel 插件
 
 ```js
-// babel.config.js
-module.exports = { plugins: ['@momeak/script-vm-next/babel'] }
+// babel.config.cjs
+module.exports = {
+  sourceMaps: true,
+  overrides: [{ test: './src/protected.mjs', plugins: ['@momeak/script-vm-next/babel'] }],
+}
 ```
 
-`@momeak/script-vm-next/babel` 是 Babel 7 插件（`@babel/core` 为可选 peer 依赖）。它在 `Program` 退出时运行，因此虚拟化的是同一轮中前置插件与 preset 处理后的结果：生成该模块源码，再用 `compileModule()` 的产物替换整个 program——import、再导出和字面量动态 import 仍保留为原生语法交给工具链其余部分。选项为 `runtime`、`debug` 和 `runtimeImport`（共享运行时模块的 specifier；省略时每个模块各自内嵌解释器）。Babel 会把自身 source map 与上游输入 map 合成，生成位置以行粒度回溯到原文件。它不接受 `include`/`exclude`，请用 Babel 自己的 `overrides`/`test` 限定范围。
-- 插件依赖 [unplugin](https://github.com/unjs/unplugin)，需要 Node.js ^20.19 或 >=22.12。
+`@momeak/script-vm-next/babel` 适用于 Babel 7（`@babel/core` 为可选 peer 依赖）。用 Babel 的 `overrides` 和 `test` 限定文件范围。插件在 `Program` 退出时编译当前模块，可以看到本轮中前置插件已完成的转换。导入、再导出和字面量动态导入保留为原生语法。插件选项为 `runtime`、`debug` 和 `runtimeImport`。通过 `runtimeImport` 导入 `createSharedRuntime()` 生成的解释器，省略时每个模块各自内嵌解释器。
+
+开启 Babel 的 `sourceMaps: true` 后，可以从字节码指令起点经本轮转换和上游输入 map 回溯到原始源码。定位精度取决于各次转换保留的位置信息。解释器和包装代码不参与映射。
 
 ## 命令行
 

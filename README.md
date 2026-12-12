@@ -116,9 +116,18 @@ const runtime = createSharedRuntime({
 })
 ```
 
-With `sharedRuntime: 'import'`, the module imports `__scriptvmRun` from `runtimeImport` (kept verbatim) instead of embedding it; each module keeps its own bytecode, scope and export callbacks. `createSharedRuntime({ runtime: 'full' })` returns the complete interpreter as an ES module. `runtime: 'auto'` assembles the union of the given `artifact.runtimeRequirements` (also available as `mergeRuntimeRequirements()`); pass the requirements of every module that imports it. A module that needs a capability the shared runtime lacks throws an error naming it before any of its code runs. This API is the basis of the planned per-module build-tool mode; see the [build-tool plugin roadmap](docs/build-tool-plugins.md).
+With `sharedRuntime: 'import'`, each module imports the interpreter from `runtimeImport` and keeps its own bytecode, scope and export callbacks. `createSharedRuntime()` defaults to `full`. For `auto`, pass the requirements of **every** importing module. The compiler assembles their union, also available via `mergeRuntimeRequirements()`. If a capability is missing, the module reports it before its body runs. The [per-module plugin](#per-module-mode) manages a shared `full` runtime automatically.
 
 ## Build-tool plugins: protected entries
+
+Vite, Rollup, webpack, esbuild and Rspack support both modes. Choose based on who should resolve imports.
+
+| Mode | Use it when | Runtime |
+| --- | --- | --- |
+| `entry` (default) | A disk entry and its dependencies can use the file API's Node resolution. | One interpreter per protected entry, `auto` by default. |
+| [`per-module`](#per-module-mode) | The bundler must resolve aliases, split dynamic imports or handle Vite dev HMR. | One shared `full` interpreter by default. |
+
+Import `scriptVmNext` (named or default) from `@momeak/script-vm-next/vite`, `/rollup`, `/webpack`, `/esbuild` or `/rspack` and add it to the host's `plugins` array. These five adapters use [unplugin](https://github.com/unjs/unplugin) and require Node.js `^20.19.0 || >=22.12.0`. See the [host configurations](scripts/plugin-hosts/run.mjs) and [integration guide](docs/build-tool-plugins.md).
 
 ```js
 // vite.config.mjs
@@ -129,37 +138,45 @@ export default {
 }
 ```
 
-The same plugin is available for each host: `@momeak/script-vm-next/vite`, `/rollup`, `/webpack`, `/esbuild` and `/rspack` each export `scriptVmNext` (also the default export). Pass it in the host's `plugins` array (for webpack and Rspack, `plugins: [scriptVmNext(options)]` in the configuration as well).
+In either mode, set `entries` or `include`, or both. These select files the host already loads. Resolve relative paths and globs from Vite's `root` or the working directory for other hosts. `include` matches `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts` paths. Regular expressions match absolute paths. `exclude` wins even over explicit entries. Both modes pass source maps to the host by default (`sourcemap: false` disables this). Enable map output in the host separately.
 
-`scriptVmNext({ entries?, include?, exclude?, runtime?, external?, debug?, sourcemap? })` takes over each selected disk entry when the host loads it. It calls `compile(entry, null, { format: 'esm', runtime, external, debug, sourcemap })` and hands the returned ESM code to the host as that module. Nothing is written beside the sources. `entries` lists entry files relative to the host root; `include` adds every loaded `.js`/`.mjs`/`.cjs`/`.ts`-named module matching a glob (relative to the root) or regular expression (tested on the absolute path), and `exclude` removes matches, including listed entries. Each entry is virtualized together with the dependencies the file API inlines, and every path in `watchFiles` is registered with the host watcher (esbuild receives them as `watchFiles`), so watch builds rebuild the entry when an inlined dependency or a relevant `package.json` changes. Compiled entries are cached per process by compiler version, options and input content. Other modules in the build are not changed.
+### Entry mode
 
-`external` specifiers stay native imports written exactly as in the source, so the host resolves them: mark the same names external in the host to keep one shared instance with the rest of the application, or let the host bundle them. The plugin passes the compiler's source map to the host (`sourcemap`, default `true`).
+The plugin calls `compile(entry, null, …)` at load time and returns ESM to the host without writing files alongside the sources. The compiler inlines dependencies using [file API resolution](docs/static-module-linking.md). Host aliases, virtual modules and upstream loaders do not apply to that graph. The input must already be JavaScript. Excluding a file from entry selection still allows the compiler to inline it as a dependency.
+
+Use `external: ['shared-state']` to leave that exact specifier for the host to resolve. Mark it external in the host as well to keep a shared package instance after relocating the bundle. CommonJS dependencies and Node built-ins also stay native imports. Import host dependencies before inlined dependencies to preserve evaluation order.
+
+The plugin registers compiler inputs from `watchFiles` with the host watcher. Changes to inlined files or relevant `package.json` files invalidate the cached entry. The cache also accounts for compiler version and options.
 
 ### Per-module mode
 
 ```js
-scriptVmNext({ mode: 'per-module', include: ['src/secure/**/*.js'] })
+scriptVmNext({
+  mode: 'per-module',
+  include: ['src/secure/**/*.js'],
+  exclude: ['**/*.test.js'],
+})
 ```
 
-`mode: 'per-module'` virtualizes each selected module separately with `compileModule()` in the host's transform step, after the host's own transforms (TypeScript, JSX, define replacement), so the host resolves and links every import: protected and ordinary modules import each other, literal dynamic `import()` stays analyzable and produces chunks, and tree shaking applies to the boundaries between modules. By default all protected modules import one shared full interpreter from a virtual module (`sharedRuntime: false` embeds an assembled interpreter per module instead). Results are cached by host module id, source hash and options, so unchanged modules are not recompiled. In the Vite dev server, a protected module behaves like any other module for HMR: an ordinary module can accept its updates, and a protected module can call `import.meta.hot.accept()` itself. `external` applies only to entry mode.
+The plugin runs `compileModule()` on each selected module's transformed JavaScript. Configure the host to handle syntax such as TypeScript or JSX before this step. The host links imports between protected and ordinary modules and can split literal `import('./lazy.js')` calls into chunks. Configure external dependencies in the host. Passing the plugin's `external` option in this mode is an error.
 
-### Boundaries
+By default, protected modules import a shared virtual module with the full interpreter. To embed an interpreter per module, set `sharedRuntime: false` and choose `runtime: 'auto'` (default) or `'full'`. The cache key includes the host module ID, source hash, compiler version and options.
 
-The entry-mode boundaries are:
-
-- Imports inside a protected entry use the file API's Node resolution, not the host's. Host aliases, virtual modules, and plugins or loaders that transform sources (TypeScript, JSX, CSS imports) do not apply to the entry or its inlined dependencies.
-- CommonJS files and `node:` builtins remain native imports that the host resolves and bundles. A host external that appears after an inlined import in the same module is rejected because it would change evaluation order; import it first.
-- `pnpm test:plugins` installs the packed tarball with Vite 8.3.2, Rollup 4.68.8, webpack 5.113.0, Rspack 2.3.3 and esbuild 0.28.2 in an independent consumer. For each host it builds one fixture with and without the plugin and compares exports and side effects. It checks that an external dependency stays a single instance shared with ordinary modules and that the output still runs after relocation, and it records output bytes and build times in `artifacts/plugin-hosts.json`. It also checks an esbuild watch rebuild. `vite build --watch` is covered by the unit suite. Every host also builds the fixture in per-module mode. A Playwright test drives Vite dev HMR in Chromium.
+In Vite dev, a parent can accept updates from a protected child, or a protected module can call `import.meta.hot.accept()` itself. [Browser tests](demo/e2e/plugin-hmr.spec.ts) check both cases. [Integration tests](scripts/test-plugins.mjs) build both modes on all five hosts and record sizes and timings in `artifacts/plugin-hosts.json`. Watch rebuilds are tested with Vite and esbuild.
 
 ## Babel plugin
 
 ```js
-// babel.config.js
-module.exports = { plugins: ['@momeak/script-vm-next/babel'] }
+// babel.config.cjs
+module.exports = {
+  sourceMaps: true,
+  overrides: [{ test: './src/protected.mjs', plugins: ['@momeak/script-vm-next/babel'] }],
+}
 ```
 
-`@momeak/script-vm-next/babel` is a Babel 7 plugin (`@babel/core` is an optional peer dependency). It runs at `Program` exit, so it virtualizes the result of the preceding plugins and presets in the same pass, generates that module's source, and replaces the program with `compileModule()` output — imports, re-exports and literal dynamic imports stay native for the rest of the toolchain. Options are `runtime`, `debug` and `runtimeImport` (a shared-runtime module specifier; omitted, each module embeds its interpreter). Babel composes its source map with any upstream input map, so generated positions trace back to the original file at line granularity. It does not take `include`/`exclude`; scope it with Babel's own `overrides`/`test`.
-- The plugins depend on [unplugin](https://github.com/unjs/unplugin) and need Node.js ^20.19 or >=22.12.
+`@momeak/script-vm-next/babel` runs with Babel 7 (`@babel/core` is an optional peer). Scope it with Babel's `overrides` and `test`. It compiles the current module at `Program` exit, so prior transformations in the same pass are visible. Imports, re-exports and literal dynamic imports remain native. The plugin accepts `runtime`, `debug` and `runtimeImport`. Supply `runtimeImport` to load an interpreter produced by `createSharedRuntime()` or omit it to embed one per module.
+
+With Babel's `sourceMaps: true`, bytecode instruction starts map back through the current transforms and any upstream input map. Precision depends on the locations those transforms preserve. Interpreter and wrapper code are unmapped.
 
 ## CLI
 

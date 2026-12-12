@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import * as babel from '@babel/core'
-import { TraceMap, originalPositionFor } from '@jridgewell/trace-mapping'
+import { TraceMap, generatedPositionFor, originalPositionFor } from '@jridgewell/trace-mapping'
 import { afterEach, describe, expect, it } from 'vitest'
 import scriptVmNextBabel from '../plugin/babel'
 import { createSharedRuntime } from '../index'
@@ -78,30 +78,42 @@ describe('Babel plugin', () => {
     expect(result).toMatchObject({ status: 0, stdout: '42' })
   })
 
-  it('threads a source map that traces back through an upstream input map', () => {
-    // First pass: a trivial transform that produces an input map for the second.
-    const first = babel.transformSync('const answer = 6 * 7;\nexport default answer;\n', {
-      filename: '/project/original.mjs', sourceType: 'module', configFile: false, babelrc: false, sourceMaps: true,
-      plugins: [{ visitor: {} }],
+  it.each([false, true])('maps bytecode through an upstream map (compact: %s)', compact => {
+    // The first pass collapses the original lines, and the plugin prints the
+    // transformed AST again before compiling. All three coordinate spaces differ.
+    const source = '\n\nexport const one = 1;\n\nexport const two = 7;\nexport default one + two;\n'
+    const first = babel.transformSync(source, {
+      filename: '/project/original.mjs', configFile: false, babelrc: false, sourceMaps: true, compact: true,
     })!
     const second = babel.transformSync(first.code!, {
-      filename: '/project/original.mjs', sourceType: 'module', configFile: false, babelrc: false,
-      sourceMaps: true, inputSourceMap: first.map ?? undefined,
-      plugins: [[scriptVmNextBabel, {}]],
+      filename: '/project/intermediate.mjs', configFile: false, babelrc: false, sourceMaps: true,
+      inputSourceMap: first.map, compact, plugins: [scriptVmNextBabel],
     })!
-    expect(second.map).toBeTruthy()
-    const map = second.map as { version: number; sources: string[]; mappings: string }
-    expect(map.version).toBe(3)
-    expect(map.sources).toEqual(['original.mjs'])
-    expect(map.mappings.length).toBeGreaterThan(0)
-    // Every mapped generated position resolves to a real position in the original.
-    const trace = new TraceMap(second.map as unknown as ConstructorParameters<typeof TraceMap>[0])
+    expect(second.map).toMatchObject({ version: 3, sources: ['original.mjs'], sourcesContent: [source] })
+    const trace = new TraceMap(second.map)
     const lines = second.code!.split('\n')
-    let mapped = 0
-    for (let line = 1; line <= lines.length; line++) {
-      const original = originalPositionFor(trace, { line, column: 0 })
-      if (original.source != null) { mapped++; expect(original.source).toBe('original.mjs') }
+    for (const line of [3, 5]) {
+      const original = { source: 'original.mjs', line, column: 7 } // const
+      const pos = generatedPositionFor(trace, original)
+      expect(pos.line).not.toBeNull()
+      const generated = lines[pos.line! - 1]
+      expect(generated.slice(0, pos.column!)).toMatch(/"bytecode":\s*\[[^\]]*$/)
+      expect(generated.slice(pos.column!)).toMatch(/^\d/)
+      expect(originalPositionFor(trace, pos)).toMatchObject(original)
+      const end = generated.indexOf(']', pos.column!)
+      expect(originalPositionFor(trace, { line: pos.line!, column: end }).source).toBeNull()
     }
-    expect(mapped).toBeGreaterThan(0)
+    expect(originalPositionFor(trace, { line: 1, column: 0 }).source).toBeNull()
+  })
+
+  it('maps a shared-runtime module without an upstream map', () => {
+    const source = '\n\nexport const price = 42;'
+    const result = transform(source, { sourceMaps: true, pluginOptions: { runtimeImport: './runtime.mjs' } })
+    const trace = new TraceMap(result.map)
+    const original = { source: 'module.mjs', line: 3, column: 7 }
+    const pos = generatedPositionFor(trace, original)
+    expect(pos.line).not.toBeNull()
+    expect(originalPositionFor(trace, pos)).toMatchObject(original)
+    expect(originalPositionFor(trace, { line: 1, column: 0 }).source).toBeNull()
   })
 })
