@@ -4,13 +4,14 @@ import { outputOptions } from './compiler/ai-notice'
 import { compileProgram, resolveRuntimeMode } from './compiler/core-pipeline'
 import { CompileError, compileStep } from './compiler/diagnostics'
 import { parseSource } from './compiler/frontend'
-import type { CompiledOutput, OutputOptions, RuntimeMode } from './compiler/types'
+import { resolveTarget } from './compiler/target'
+import type { CompiledOutput, EcmaTarget, OutputOptions, RuntimeMode } from './compiler/types'
 
 export { CompileError } from './compiler/diagnostics'
 export type { CompileErrorCode, CompileErrorDetails, CompileStage } from './compiler/diagnostics'
 export type {
   CompiledOutput, ProgramArtifact, FunctionMeta, ModuleFormat, RuntimeMode, RuntimeRequirements,
-  AiNoticeOption, AiNoticeOptions,
+  AiNoticeOption, AiNoticeOptions, EcmaTarget, EnvironmentReport,
 } from './compiler/types'
 
 const traverse: typeof traverseModule = typeof traverseModule === 'function'
@@ -23,6 +24,8 @@ export interface CompileSourceOptions extends OutputOptions {
   debug?: boolean
   /** Assemble the required interpreter by default; use full for diagnostics. */
   runtime?: RuntimeMode
+  /** Deployment ECMAScript baseline for the interpreter (default es2022). */
+  target?: EcmaTarget
   /** The source API accepts a standalone script and emits an IIFE. */
   format?: 'iife'
   /** Return a source map v3 in `map`, with `filename` as its source. */
@@ -88,6 +91,7 @@ export function compileSource(source: string, options: CompileSourceOptions = {}
   }
   const filename = options.filename ?? 'source.js'
   const runtime = resolveRuntimeMode(options.runtime, filename)
+  const target = resolveTarget(options.target, filename)
   if (options.format !== undefined && options.format !== 'iife') {
     throw new CompileError('compileSource only supports the iife format.', {
       code: 'INVALID_FORMAT', stage: 'input', filename,
@@ -107,7 +111,7 @@ export function compileSource(source: string, options: CompileSourceOptions = {}
     throw new CompileError('sourcemap must be a boolean.', { code: 'INVALID_OPTION', stage: 'input', filename })
   }
   return compileProgram(script, {
-    filename, format: 'iife', debug: options.debug, runtime,
+    filename, format: 'iife', debug: options.debug, runtime, target,
     ...outputOptions(options),
     sourceMap: options.sourcemap ? { sourceText: source } : undefined,
   })

@@ -8,6 +8,10 @@ import { buildAiNotice, buildLicenseFooter, collectLicenses } from './ai-notice'
 import { buildProgramSourceMap, type EncodedSourceMap } from './sourcemap'
 import type { SourceMapInput } from '@jridgewell/trace-mapping'
 import { allocateRegisters } from './regalloc'
+import { analyzeRuntimeRequirements } from './runtime-requirements'
+import {
+  assertRegExpTarget, assertTargetSyntax, describeEnvironment, resolveTarget, type ResolvedTarget,
+} from './target'
 import type { CompiledOutput, ModuleFormat, OutputOptions, ProgramArtifact, RuntimeMode } from './types'
 
 export interface ProgramCompileOptions extends OutputOptions {
@@ -27,6 +31,10 @@ export interface ProgramCompileOptions extends OutputOptions {
   moduleAsync?: boolean
   /** Turn module-instance factory awaits into host-settled yields. */
   liftModuleAwait?: { instance: string; bridge: string }
+  /** Resolved deployment syntax baseline; defaults to es2022. */
+  target?: ResolvedTarget
+  /** The caller already checked original source regexes against the target. */
+  targetSourceChecked?: boolean
   sharedRuntime?: ProgramArtifact['sharedRuntime']
   hostModule?: ProgramArtifact['hostModule']
   relativeImportMarker?: string
@@ -100,9 +108,13 @@ function validateOutputOptions(options: ProgramCompileOptions): void {
 /** Shared, filesystem-free compiler pipeline used after module resolution. */
 export function compileProgram(source: string | t.File, options: ProgramCompileOptions): CompiledOutput {
   const { filename, format } = options
+  const target = options.target ?? resolveTarget(undefined)
   const parsed = typeof source === 'string'
     ? compileStep('parse', filename, () => parseSource(source, format === 'esm' ? 'module' : 'script'))
     : source
+  if (!options.targetSourceChecked) {
+    compileStep('validate', filename, () => assertRegExpTarget(parsed, target, filename))
+  }
   const topLevelAwait = findTopLevelAwait(parsed)
   const importMeta = findImportMeta(parsed)
   if (importMeta && format !== 'esm') {
@@ -157,9 +169,14 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
     artifact.hostModule = options.hostModule
   }
   // Include all header lines before locating bytecode positions for source maps.
+  const requirements = compileStep('pack', filename, () => analyzeRuntimeRequirements(artifact))
+  const runtimeMode = options.runtime === 'full' ? 'full' : 'auto'
+  compileStep('pack', filename, () => assertTargetSyntax(artifact, target, filename, requirements, runtimeMode))
   const packed = compileStep('pack', filename, () => packArtifact(artifact, options.runtime, options.stripMetadata))
   const code = header + packed + footer
-  const output: CompiledOutput = { code, artifact }
+  const output: CompiledOutput = {
+    code, artifact, environment: describeEnvironment(artifact, requirements, target, runtimeMode),
+  }
   if (options.sourceMap) {
     output.map = compileStep('pack', filename, () => buildProgramSourceMap(code, artifact, {
       file: options.sourceMap.file,

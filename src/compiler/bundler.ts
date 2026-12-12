@@ -19,6 +19,7 @@ import generator from '@babel/generator'
 import { collectLicenses } from './ai-notice'
 import { findImportMeta, findTopLevelAwait, validateResourceDeclarations } from './frontend'
 import { CompileError } from './diagnostics'
+import { assertRegExpTarget } from './target'
 import { rebaseDynamicImports } from './dynamic-import'
 import type { ImportAttributes, ProgramArtifact } from './types'
 import { resolutionManifests, resolveStaticImports, type ResolvedImport } from './module-resolution'
@@ -44,6 +45,8 @@ export interface BundleOptions {
   sourceMap?: boolean
   /** Keep `external` specifiers verbatim instead of resolving them to file URLs. */
   preserveExternals?: boolean
+  /** Deployment syntax baseline; validates original source regular expressions. */
+  target?: import('./target').ResolvedTarget
 }
 
 interface ModuleInfo {
@@ -105,7 +108,8 @@ function collectModules(
   externals: Set<string>,
   entryDir: string,
   inputs: Set<string>,
-  preserveExternals = false
+  preserveExternals = false,
+  target?: import('./target').ResolvedTarget,
 ): Map<string, ModuleInfo> {
   const modules = new Map<string, ModuleInfo>()
   function visit(absPath: string, json = false) {
@@ -116,6 +120,7 @@ function collectModules(
     const source = json ? jsonModuleSource(realPath) : fs.readFileSync(realPath, 'utf-8')
     const ast = parseModule(source)
     if (!json) validateResourceDeclarations(ast, realPath)
+    if (target && !json) assertRegExpTarget(ast, target, realPath)
     const asyncPosition = findTopLevelAwait(ast)
     const importMeta = findImportMeta(ast)
     const specifiers: string[] = []
@@ -869,7 +874,8 @@ function transformModule(
 function collectCJSModules(
   entryPath: string,
   externals: Set<string>,
-  inputs: Set<string>
+  inputs: Set<string>,
+  target?: import('./target').ResolvedTarget,
 ): Map<string, ModuleInfo> {
   const modules = new Map<string, ModuleInfo>()
   const visited = new Set<string>()
@@ -896,6 +902,7 @@ function collectCJSModules(
     })
 
     validateResourceDeclarations(ast, realPath)
+    if (target) assertRegExpTarget(ast, target, realPath)
     const deps: string[] = []
 
     traverse(ast, {
@@ -1189,8 +1196,8 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   // Build dependency graph (ESM or CJS)
   const inputSet = new Set<string>()
   const modules = isCJS
-    ? collectCJSModules(absEntry, externals, inputSet)
-    : collectModules(absEntry, externals, entryDir, inputSet, options.preserveExternals)
+    ? collectCJSModules(absEntry, externals, inputSet, options.target)
+    : collectModules(absEntry, externals, entryDir, inputSet, options.preserveExternals, options.target)
 
   const entryId = path.relative(entryDir, absEntry)
   const { sorted: sortedIds, cyclic } = topoSort(modules, entryId, !isCJS)
@@ -1407,12 +1414,16 @@ export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
  * host wrapper can instantiate it (hoisted functions, export getters) before
  * evaluating it, which native/VM cycles need.
  */
-export function bundleModuleSource(source: string, filename: string, sourceMap = false): ModuleSourceBundle {
+export function bundleModuleSource(
+  source: string, filename: string, sourceMap = false,
+  target?: import('./target').ResolvedTarget,
+): ModuleSourceBundle {
   const absEntry = path.resolve(filename)
   const entryDir = path.dirname(absEntry)
   const entryId = path.relative(entryDir, absEntry)
   const ast = parseModule(source)
   validateResourceDeclarations(ast, filename)
+  if (target) assertRegExpTarget(ast, target, filename)
   let asyncModule = false
   traverse(ast, {
     AwaitExpression(p) {

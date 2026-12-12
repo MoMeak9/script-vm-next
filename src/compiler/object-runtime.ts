@@ -9,11 +9,23 @@ export const objectRuntimeSource = `
   var objectIntrinsicOwnKeys = Reflect.ownKeys;
   var objectIntrinsicGet = Reflect.get;
   var objectIntrinsicSet = Reflect.set;
+  var objectIntrinsicString = String;
   var objectIntrinsicApply = Reflect.apply;
-  var objectIntrinsicSymbolDescription = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description').get;
+  var objectSymbolDescriptionGetter = (function () {
+    var descriptor = objectIntrinsicDescriptor(Symbol.prototype, 'description');
+    return descriptor && descriptor.get;
+  })();
+  // Symbol.prototype.description is ES2019. Prefer it so Symbol() and
+  // Symbol('') stay distinct; String() keeps object literals usable on ES2015
+  // hosts, where those two symbols cannot be told apart.
+  function objectSymbolDescription(symbol) {
+    if (objectSymbolDescriptionGetter) return objectIntrinsicApply(objectSymbolDescriptionGetter, symbol, []);
+    var description = objectIntrinsicString(symbol).slice(7, -1);
+    return description === '' ? undefined : description;
+  }
   function objectFunctionName(key, prefix) {
     if (typeof key === 'symbol') {
-      var description = objectIntrinsicApply(objectIntrinsicSymbolDescription, key, []);
+      var description = objectSymbolDescription(key);
       key = description === undefined ? '' : '[' + description + ']';
     }
     return prefix + key;

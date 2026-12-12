@@ -89,6 +89,9 @@ preserved external specifiers retain their host resolution contract.
   with one default export; an own `__proto__` key stays an own data property.
   JSON imports without the attribute, a JSON attribute on a non-JSON file, and
   other attribute types are compilation diagnostics at the original import.
+  `compileModule` leaves the native import and restates the `with { … }`
+  attribute for the host loader, so its output requires `target: 'es2025'`;
+  the file API consumes the attribute while inlining the JSON.
 - Native addons, WebAssembly, non-file URL loaders, and query/fragment module
   identities receive compilation diagnostics rather than being parsed as
   ordinary JavaScript or merged into another module identity.

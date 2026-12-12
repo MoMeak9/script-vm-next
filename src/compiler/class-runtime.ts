@@ -1,11 +1,24 @@
 /** SetFunctionName uses a symbol's internal description, not a mutable public
  * Symbol.prototype.description property. The key has already been coerced. */
 export const classRuntimeSource = `
-  var classSymbolDescription = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description').get;
+  var classString = String;
   var classReflectApply = Reflect.apply;
+  var classDescriptor = Object.getOwnPropertyDescriptor;
+  var classSymbolDescriptionGetter = (function () {
+    var descriptor = classDescriptor(Symbol.prototype, 'description');
+    return descriptor && descriptor.get;
+  })();
+  // Symbol.prototype.description is ES2019. Prefer it so Symbol() and
+  // Symbol('') stay distinct; String() keeps classes usable on ES2015 hosts,
+  // where those two symbols cannot be told apart.
+  function classSymbolDescription(symbol) {
+    if (classSymbolDescriptionGetter) return classReflectApply(classSymbolDescriptionGetter, symbol, []);
+    var description = classString(symbol).slice(7, -1);
+    return description === '' ? undefined : description;
+  }
   function classFunctionName(key) {
     if (typeof key !== 'symbol') return key;
-    var description = classReflectApply(classSymbolDescription, key, []);
+    var description = classSymbolDescription(key);
     return description === undefined ? '' : '[' + description + ']';
   }
 

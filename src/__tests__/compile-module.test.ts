@@ -34,10 +34,13 @@ function run(files: Record<string, string>, entry: string): Observation {
  * output. Compilation uses a filename that does not exist and happens before
  * any dependency is written, so nothing can be read or resolved.
  */
-function differential(files: Record<string, string>, virtualize: string[], entry = 'main.mjs') {
+function differential(
+  files: Record<string, string>, virtualize: string[], entry = 'main.mjs',
+  options: Parameters<typeof compileModule>[1] = {},
+) {
   const compiled = { ...files }
   for (const name of virtualize) {
-    compiled[name] = compileModule(files[name], { filename: path.join('/script-vm-missing', name) }).code
+    compiled[name] = compileModule(files[name], { filename: path.join('/script-vm-missing', name), ...options }).code
     expect(compiled[name]).toContain('__scriptvmRun')
   }
   return { native: run(files, entry), vm: run(compiled, entry) }
@@ -294,11 +297,11 @@ describe('compileModule', () => {
         'export const out = [data.x, Object.prototype.hasOwnProperty.call(data.nested, "__proto__"), data.nested.__proto__.polluted];',
       ].join('\n'),
       'main.mjs': "import { out, forwarded } from './virtual.mjs';\n" + print('[out, forwarded.x, forwarded.nested.__proto__.polluted]'),
-    }, ['virtual.mjs'])
+    }, ['virtual.mjs'], 'main.mjs', { target: 'es2025' })
     expect(native).toEqual({ status: 0, stdout: '[[42,true,true],42,true]', error: null })
     expect(vm).toEqual(native)
 
-    const output = compileModule("import data from './d.json' with { type: 'json' };\nexport default data.x;\n", { filename: 'json.mjs' })
+    const output = compileModule("import data from './d.json' with { type: 'json' };\nexport default data.x;\n", { filename: 'json.mjs', target: 'es2025' })
     expect(output.code).toMatch(/from "\.\/d\.json" with \{ "type": "json" \}/)
   })
 
@@ -327,7 +330,7 @@ describe('compileModule', () => {
     expect(output.code).toContain('"./does-not-exist.mjs"')
     expect(output.watchFiles).toBeUndefined()
     expect(() => compileModule('export const = 1;')).toThrow(CompileError)
-    expect(compileModule("import data from './x.json' with { type: 'json' };\nexport default data;").code)
+    expect(compileModule("import data from './x.json' with { type: 'json' };\nexport default data;", { target: 'es2025' }).code)
       .toContain('with { "type": "json" }')
     expect(compileModule('await null; export const x = 1;').code).toContain('__vm_AwaitRecord')
     expect(() => compileModule('export {}', { externalizeAll: false as true })).toThrow(/externalizeAll/)

@@ -4,8 +4,34 @@ import type { OpcodeName } from '../runtime/opcodes'
 export type ModuleFormat = 'iife' | 'esm' | 'cjs'
 export type RuntimeMode = 'auto' | 'full'
 
+/** An ECMAScript edition such as `'es2015'`, `'es2022'`, or the number 2022. */
+export type EcmaTarget = number | string
+
 /** Static import attributes; only `{ type: 'json' }` has a native loader. */
 export type ImportAttributes = Record<string, string>
+
+/** Host facts a deployed program depends on, reported separately by kind. */
+export interface EnvironmentReport {
+  /** The requested deployment target that accepted the generated program. */
+  target: { edition: number; label: string }
+  /** Minimum ECMAScript edition of the generated JavaScript. */
+  syntax: { edition: number; label: string; features: string[] }
+  /** Host built-ins the generated interpreter may read (a static baseline,
+   * not a dynamic API detector). */
+  builtins: string[]
+  /** Module syntax and loader requirements the host must accept. */
+  module: {
+    format: ModuleFormat
+    /** Native (external) import specifiers, in first-encounter order. */
+    externalSpecifiers: string[]
+    /** Literal `import()` requests left for the host loader. */
+    dynamicImports: string[]
+    importMeta: boolean
+    topLevelAwait: boolean
+    /** Attribute sets restated for the loader, for example `type=json`. */
+    importAttributes: string[]
+  }
+}
 
 /** Capabilities observed in emitted bytecode, including every nested function. */
 export interface RuntimeRequirements {
@@ -40,6 +66,12 @@ export interface CompileOptions extends OutputOptions {
   format?: ModuleFormat | 'auto'
   /** Assemble only required runtime capabilities by default. */
   runtime?: RuntimeMode
+  /**
+   * Deployment ECMAScript baseline (default `es2022`). Generated syntax must be
+   * expressible at this edition; host built-ins and loader support are reported
+   * in `environment` rather than assumed.
+   */
+  target?: EcmaTarget
   bundle?: boolean
   external?: string[]
   /**
@@ -142,6 +174,11 @@ export interface BundleResult {
 export interface CompiledOutput {
   code: string
   artifact: ProgramArtifact
+  /**
+   * Syntax edition, host built-ins and module loader facts the deployment host
+   * must provide. Not serialized into `code`.
+   */
+  environment: EnvironmentReport
   /**
    * File API only: absolute real paths of the files that produced `code` — the
    * entry, every inlined dependency, natively imported `file:` dependencies

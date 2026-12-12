@@ -1,4 +1,5 @@
 import type { ProgramArtifact } from './types'
+import { escapeLineSeparators, jsString } from './escape'
 
 function serializeConstant(value: unknown): string {
   if (value === undefined) return '(void 0)'
@@ -10,7 +11,7 @@ function serializeConstant(value: unknown): string {
   }
   if (typeof value === 'bigint') return `${value}n`
   if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) {
-    return JSON.stringify(value)
+    return typeof value === 'string' ? jsString(value) : JSON.stringify(value)
   }
   throw new TypeError(`Unsupported constant pool value: ${typeof value}`)
 }
@@ -42,6 +43,6 @@ export function serializeArtifact(artifact: ProgramArtifact, stripMetadata = fal
   // The manifest is a compiler/reporting artifact. The selected interpreter does
   // not need to carry its own capability list into every generated program.
   const { constantPool, runtimeRequirements: _requirements, sourcePositions: _positions, sharedRuntime: _shared, hostModule: _host, ...metadata } = artifact
-  const serialized = JSON.stringify(stripMetadata ? runtimeMetadata(artifact) : metadata)
+  const serialized = escapeLineSeparators(JSON.stringify(stripMetadata ? runtimeMetadata(artifact) : metadata))
   return `${serialized.slice(0, -1)},"constantPool":[${constantPool.map(serializeConstant).join(',')}]}`
 }
