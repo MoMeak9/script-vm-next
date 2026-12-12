@@ -64,6 +64,10 @@ const plugin = await build({
 })
 for (const [file, output] of Object.entries(plugin.metafile.outputs)) {
   const allowed = new Set(['unplugin', 'picomatch', './index.mjs', '@babel/generator'])
+  if (file === 'dist/babel.mjs') {
+    allowed.add('@jridgewell/gen-mapping')
+    allowed.add('@jridgewell/trace-mapping')
+  }
   const unexpected = output.imports.filter(item => !allowed.has(item.path) && !item.path.startsWith('node:')
     && !/^dist\/plugin-[A-Z0-9]+\.mjs$/.test(item.path))
   if (unexpected.length) throw new Error(`${file} bundles an unexpected import: ${unexpected.map(item => item.path).join(', ')}`)
