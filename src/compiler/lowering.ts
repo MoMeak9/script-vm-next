@@ -233,7 +233,7 @@ class ModuleLowerer {
   ): number {
     const params = node.params.map((param) => {
       if (!t.isIdentifier(param)) {
-        throw new Error('Only identifier parameters are supported in script-vm-next v0.1')
+        throw new Error('Function parameter was not normalized to an identifier')
       }
       return param.name
     })
@@ -360,7 +360,7 @@ class ModuleLowerer {
       }
       for (const declaration of statement.declarations) {
         if (!t.isIdentifier(declaration.id)) {
-          throw new Error('Destructuring declarations are not supported in script-vm-next v0.1')
+          throw new Error('Destructuring declaration was not normalized')
         }
         if (statement.kind !== 'let' && statement.kind !== 'const') {
           throw new Error(`Unsupported declaration kind: ${statement.kind}`)
@@ -480,7 +480,7 @@ class ModuleLowerer {
     if (t.isVariableDeclaration(statement)) {
       for (const declaration of statement.declarations) {
         if (!t.isIdentifier(declaration.id)) {
-          throw new Error('Destructuring declarations are not supported in script-vm-next v0.1')
+          throw new Error('Destructuring declaration was not normalized')
         }
         const binding = builder.resolve(scope, declaration.id.name)
         if (binding.kind === 'global' && statement.kind === 'var') {
@@ -505,7 +505,7 @@ class ModuleLowerer {
           const init = this.loadUndefined(builder)
           builder.emit({ op: 'init_slot', depth: binding.depth, slot: binding.slot, src: init })
         } else if (statement.kind === 'const') {
-          throw new Error('const declarations must be initialized in script-vm-next v0.1')
+          throw new Error('Missing initializer in const declaration')
         }
       }
       return
@@ -954,7 +954,7 @@ class ModuleLowerer {
         }
 
         if (!t.isObjectProperty(property) || t.isPrivateName(property.key) || property.computed && !t.isExpression(property.key)) {
-          throw new Error('Only standard object properties are supported in script-vm-next v0.1')
+          throw new Error('Object property was not normalized')
         }
         const key = property.computed
           ? this.compileExpression(property.key as t.Expression, builder, scope)
@@ -978,7 +978,7 @@ class ModuleLowerer {
           continue
         }
         if (t.isSpreadElement(element)) {
-          throw new Error('Spread elements in arrays should be desugared by frontend')
+          throw new Error('Array spread was not normalized')
         }
         const value = this.compileExpression(element, builder, scope)
         builder.emit({ op: 'array_push', array: dst, value })
@@ -998,7 +998,7 @@ class ModuleLowerer {
 
     if (t.isBinaryExpression(expression)) {
       if (t.isPrivateName(expression.left)) {
-        throw new Error('Private names are not supported in script-vm-next v0.1')
+        throw new Error('Private name was not normalized')
       }
       const left = this.compileExpression(expression.left as t.Expression, builder, scope)
       const right = this.compileExpression(expression.right, builder, scope)
@@ -1062,7 +1062,7 @@ class ModuleLowerer {
       const callee = this.compileExpression(expression.callee as t.Expression, builder, scope)
       const args = expression.arguments.map((arg) => {
         if (!t.isExpression(arg)) {
-          throw new Error('Spread arguments are not supported in script-vm-next v0.1')
+          throw new Error('Spread argument was not normalized')
         }
         return this.compileExpression(arg, builder, scope)
       })
@@ -1343,7 +1343,7 @@ class ModuleLowerer {
 
     const args = expression.arguments.map((arg) => {
       if (!t.isExpression(arg)) {
-        throw new Error('Spread arguments are not supported in script-vm-next v0.1')
+        throw new Error('Spread argument was not normalized')
       }
       return this.compileExpression(arg, builder, scope)
     })

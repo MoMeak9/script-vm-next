@@ -17,6 +17,7 @@ import type { NodePath } from '@babel/traverse'
 import * as types from '@babel/types'
 import generator from '@babel/generator'
 import { collectLicenses } from './ai-notice'
+import { validateResourceDeclarations } from './frontend'
 import type { ProgramArtifact } from './types'
 import { resolutionManifests, resolveStaticImports, type ResolvedImport } from './module-resolution'
 import { MappedConcat, type MappedCode } from './sourcemap'
@@ -105,6 +106,7 @@ function collectModules(
     recordInput(inputs, realPath)
     const source = fs.readFileSync(realPath, 'utf-8')
     const ast = parseModule(source)
+    validateResourceDeclarations(ast, realPath)
     const specifiers: string[] = []
     for (const node of ast.program.body) {
       if (types.isImportDeclaration(node) || types.isExportAllDeclaration(node)
@@ -660,6 +662,7 @@ function collectCJSModules(
       ],
     })
 
+    validateResourceDeclarations(ast, realPath)
     const deps: string[] = []
 
     traverse(ast, {
@@ -1094,6 +1097,7 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
   const entryDir = path.dirname(absEntry)
   const entryId = path.relative(entryDir, absEntry)
   const ast = parseModule(source)
+  validateResourceDeclarations(ast, filename)
   const imports = new Map<string, ResolvedImport>()
   for (const node of ast.program.body) {
     if (types.isImportDeclaration(node) || types.isExportAllDeclaration(node)

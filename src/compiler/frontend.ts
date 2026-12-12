@@ -4,6 +4,7 @@ import type { NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 import { normalizeFunctionParameters } from './parameter-normalization'
 import { inferFunctionNames } from './named-evaluation'
+import { CompileError } from './diagnostics'
 
 // Babel publishes CommonJS. Native ESM and browser bundlers may expose its
 // callable default one level below the module's default export.
@@ -1056,34 +1057,25 @@ function buildConcatArgs(elements: (t.Expression | t.SpreadElement)[]): t.Expres
   return iteratorIntrinsic('FlattenArrays', [t.arrayExpression(groups)])
 }
 
-function getEnclosingBody(path: any): t.Statement[] {
-  let functionPath
+function getEnclosingBody(path: NodePath): t.Statement[] {
   for (let child = path; child.parentPath; child = child.parentPath) {
     const parent = child.parentPath
+    if (parent.isProgram()) return parent.node.body as t.Statement[]
+    if (parent.isStaticBlock()) return parent.node.body
+    // The initializer frame is created later by buildClassEvaluation. Keep its
+    // temporaries with the field, including when a nested class gets cloned.
+    // Computed keys still run in the enclosing frame at class definition time.
+    if ((parent.isClassProperty() || parent.isClassPrivateProperty()) && child.key === 'value') {
+      const extra = parent.node.extra ??= {}
+      return (extra.vmFieldTemporaries ??= []) as t.Statement[]
+    }
     if (!parent.isFunction()) continue
     // A method's computed key is evaluated outside its own function body.
-    // Temporaries introduced there belong to the surrounding execution frame.
     if ((parent.isClassMethod() || parent.isObjectMethod()) && parent.node.computed && child.key === 'key') continue
-    functionPath = parent
+    if (t.isBlockStatement(parent.node.body)) return parent.node.body.body
     break
   }
-  if (functionPath && 'body' in functionPath.node) {
-    if (t.isBlockStatement((functionPath.node as any).body)) {
-      return ((functionPath.node as any).body as t.BlockStatement).body
-    }
-    if (functionPath.isArrowFunctionExpression()) {
-      ;(functionPath.node as t.ArrowFunctionExpression).body = t.blockStatement([
-        t.returnStatement((functionPath.node as t.ArrowFunctionExpression).body as t.Expression),
-      ])
-      return ((functionPath.node as t.ArrowFunctionExpression).body as t.BlockStatement).body
-    }
-  }
-
-  const programPath = path.scope.getProgramParent().path
-  if (!programPath || !t.isProgram(programPath.node)) {
-    throw new Error('Unable to declare temporary binding for normalized expression')
-  }
-  return programPath.node.body
+  throw new Error('Unable to declare temporary binding for normalized expression')
 }
 
 function declareTempBindings(path: any, ids: t.Identifier[]) {
@@ -1592,7 +1584,7 @@ function desugarWithStatements(file: t.File, nextId: () => string, sourceName: (
   })
 }
 
-export function normalizeAst(file: t.File): t.File {
+export function normalizeAst(file: t.File, filename?: string, relativeImportMarker?: string): t.File {
   // Pass 1: Desugar destructuring, spread/rest, for-of/for-in/for-await-of, object methods, optional chaining, function params
   let desugarCounter = 0
   const reservedNames = new Set<string>()
@@ -1619,6 +1611,16 @@ export function normalizeAst(file: t.File): t.File {
     } })
   }
 
+  validateResourceDeclarations(file, filename)
+  traverse(file, {
+    // Canonicalize property names before destructuring and name inference.
+    BigIntLiteral(path) {
+      const parent = path.parent
+      if ('key' in parent && parent.key === path.node && 'computed' in parent && !parent.computed) {
+        path.replaceWith(atSource(t.stringLiteral(String(BigInt(path.node.value))), path.node))
+      }
+    },
+  })
   inferFunctionNames(file)
 
   // Normalize parameters before object/class visitors move their method bodies.
@@ -1735,61 +1737,53 @@ export function normalizeAst(file: t.File): t.File {
       }
     },
 
-    CallExpression(path) {
-      // Class lowering must preserve super construction and new.target.
-      if (t.isSuper(path.node.callee) || t.isMemberExpression(path.node.callee) && t.isSuper(path.node.callee.object)) return
-      if (t.isImport(path.node.callee)) {
-        path.node.callee = t.identifier('__vm_import')
-        return
-      }
-      if (!path.node.arguments.some(arg => t.isSpreadElement(arg))) return
-      const callee = path.node.callee
-      if (t.isMemberExpression(callee)) {
-        const objTmp = t.identifier(nextId())
-        const argsExpr = buildConcatArgs(path.node.arguments as (t.Expression | t.SpreadElement)[])
-        // Evaluate the receiver and method once, then consume arguments.
-        path.replaceWith(
-          t.sequenceExpression([
+    CallExpression: { exit(path) {
+      const { node } = path
+      const { callee } = node
+      if (t.isImport(callee)) {
+        node.callee = t.identifier('__vm_import')
+      } else if (t.isSuper(callee) || t.isMemberExpression(callee) && t.isSuper(callee.object)) {
+        // Class lowering must preserve super construction and new.target.
+      } else if (node.arguments.some(arg => t.isSpreadElement(arg))) {
+        if (t.isMemberExpression(callee)) {
+          const objTmp = t.identifier(nextId())
+          const argsExpr = buildConcatArgs(node.arguments as (t.Expression | t.SpreadElement)[])
+          // Evaluate the receiver and method once, then consume arguments.
+          path.replaceWith(atSource(t.sequenceExpression([
             t.assignmentExpression('=', objTmp, callee.object as t.Expression),
             iteratorIntrinsic('Apply', [
               t.memberExpression(objTmp, callee.property, callee.computed),
               objTmp,
               argsExpr,
             ]),
-          ])
-        )
-        declareTempBindings(path, [objTmp])
-        path.skip()
-      } else {
-        const argsExpr = buildConcatArgs(path.node.arguments as (t.Expression | t.SpreadElement)[])
-        path.replaceWith(
-          iteratorIntrinsic('Apply', [callee as t.Expression, t.unaryExpression('void', t.numericLiteral(0)), argsExpr])
-        )
-        path.skip()
+          ]), node))
+          declareTempBindings(path, [objTmp])
+        } else {
+          const argsExpr = buildConcatArgs(node.arguments as (t.Expression | t.SpreadElement)[])
+          path.replaceWith(atSource(iteratorIntrinsic('Apply', [callee as t.Expression, t.unaryExpression('void', t.numericLiteral(0)), argsExpr]), node))
+        }
       }
-    },
+      path.skip()
+    } },
 
-    NewExpression(path) {
+    NewExpression: { exit(path) {
       if (!path.node.arguments.some(arg => t.isSpreadElement(arg))) return
-      const argsExpr = buildConcatArgs(path.node.arguments as (t.Expression | t.SpreadElement)[])
-      path.replaceWith(
-        iteratorIntrinsic('Construct', [path.node.callee as t.Expression, argsExpr])
-      )
+      const args = buildConcatArgs(path.node.arguments as (t.Expression | t.SpreadElement)[])
+      path.replaceWith(atSource(iteratorIntrinsic('Construct', [path.node.callee as t.Expression, args]), path.node))
       path.skip()
-    },
+    } },
 
-    ArrayExpression(path) {
+    ArrayExpression: { exit(path) {
       if (!path.node.elements.some(el => t.isSpreadElement(el))) return
-      const result = buildConcatArgs(path.node.elements as (t.Expression | t.SpreadElement)[])
-      path.replaceWith(result)
+      path.replaceWith(atSource(buildConcatArgs(path.node.elements as (t.Expression | t.SpreadElement)[]), path.node))
       path.skip()
-    },
+    } },
 
     ObjectExpression: { exit(path) {
       // Normalize every nonempty source literal, including data-only literals:
       // assignment cannot implement __proto__ and own-property definitions.
       if (path.node.properties.length === 0) return
-      path.replaceWith(buildObjectLiteralSequence(path, path.node.properties, nextId))
+      path.replaceWith(atSource(buildObjectLiteralSequence(path, path.node.properties, nextId), path.node))
       path.skip()
     } },
 
@@ -2024,5 +2018,35 @@ export function normalizeAst(file: t.File): t.File {
   })
 
   desugarWithStatements(file, nextId, name => sourceNames.get(name) ?? (userNames.has(name) ? name : undefined))
+  validateNormalizedSyntax(file, filename)
   return file
+}
+
+/** Check original inputs before bundling or a loop/pattern rewrite moves the
+ * declaration. A plain lexical binding would silently omit disposal. */
+export function validateResourceDeclarations(file: t.File, filename?: string): void {
+  t.traverseFast(file, node => {
+    if (t.isVariableDeclaration(node) && (node.kind === 'using' || node.kind === 'await using')) {
+      unsupportedSyntax(node, node.kind + ' declaration', filename)
+    }
+  })
+}
+
+/** Fail before IR generation if a source subtree missed a normalization pass. */
+export function validateNormalizedSyntax(file: t.File, filename?: string): void {
+  t.traverseFast(file, node => {
+    if (!t.isOptionalMemberExpression(node) && !t.isOptionalCallExpression(node) && !t.isSpreadElement(node) && !t.isRestElement(node)
+      && !t.isArrayPattern(node) && !t.isObjectPattern(node) && !t.isBigIntLiteral(node)
+      && !t.isTaggedTemplateExpression(node) && !t.isArrowFunctionExpression(node)
+      && !t.isForOfStatement(node) && !t.isForInStatement(node)) return
+    unsupportedSyntax(node, node.type, filename)
+  })
+}
+
+function unsupportedSyntax(node: t.Node, feature: string, filename?: string): never {
+  const start = node.loc?.start
+  throw new CompileError(`Unable to normalize ${feature} before bytecode generation`, {
+    code: 'UNSUPPORTED_FEATURE', stage: 'normalize', filename, line: start?.line,
+    column: start ? start.column + 1 : undefined,
+  })
 }

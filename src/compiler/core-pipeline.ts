@@ -106,7 +106,7 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
     })
   }
   rejectDirectEval(parsed, filename)
-  const file = compileStep('normalize', filename, () => normalizeAst(parsed))
+  const file = compileStep('normalize', filename, () => normalizeAst(parsed, filename))
   // Only script output shares the host's global object; modules stay isolated.
   const lowered = compileStep('lower', filename, () => lowerToIR(file, options.exportsIdentifier, format === 'iife'))
   const allocated = compileStep('allocate', filename, () => allocateRegisters(lowered))
