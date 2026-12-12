@@ -63,6 +63,7 @@ export interface FunctionIR {
   generator: boolean
   strict: boolean
   method: boolean
+  derivedConstructor?: boolean
   module: boolean
   length: number
 }

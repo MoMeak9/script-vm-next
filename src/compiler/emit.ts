@@ -48,6 +48,7 @@ export function emitBytecode(program: AllocationResult, format: ProgramArtifact[
     generator: fn.generator,
     strict: fn.strict,
     method: fn.method,
+    derivedConstructor: fn.derivedConstructor,
     module: fn.module,
     length: fn.length,
     parameterEnd: undefined as number | undefined,

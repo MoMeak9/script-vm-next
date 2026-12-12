@@ -44,6 +44,7 @@ class FunctionBuilder {
   generator: boolean
   strict: boolean
   method: boolean
+  derivedConstructor?: boolean
   module: boolean
   length: number
   parentFunction?: FunctionBuilder
@@ -154,6 +155,7 @@ class FunctionBuilder {
       generator: this.generator,
       strict: this.strict,
       method: this.method,
+      derivedConstructor: this.derivedConstructor,
       module: this.module,
       length: this.length,
     }
@@ -247,6 +249,7 @@ class ModuleLowerer {
       length: typeof node.extra?.vmFunctionLength === 'number' ? node.extra.vmFunctionLength : undefined,
     })
     builder.simpleParameters = !node.extra?.vmNonSimpleParameters
+    if (node.extra?.vmDerivedConstructor) builder.derivedConstructor = true
     this.predeclareFunctionBindings(node.body.body, builder)
     this.predeclareLexicalBindings(node.body.body, builder, builder.rootScope)
     const argumentsBinding = builder.rootScope.bindings.get('arguments')

@@ -173,9 +173,11 @@ describe('compileSource', () => {
     })
   })
 
-  it('labels unsupported lowering with its compilation stage', () => {
-    expect(diagnostic('class A { #x; static has(o) { return #x in o; } }')).toMatchObject({
-      code: 'COMPILATION_ERROR', stage: 'lower', filename: 'editor.js',
+  it('compiles private brand checks and diagnoses an undeclared private name', () => {
+    const { code } = compileSource('class A { #x; static has(o) { return #x in o; } } __result = [A.has(new A()), A.has({})]')
+    expect(runIifeCode(code).__result).toEqual([true, false])
+    expect(diagnostic('class A { static has(o) { return #x in o; } }')).toMatchObject({
+      code: 'SYNTAX_ERROR', stage: 'parse', filename: 'editor.js', line: 1,
     })
   })
 })

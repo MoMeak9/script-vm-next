@@ -73,6 +73,8 @@ export interface FunctionMeta {
   generator: boolean
   strict: boolean
   method: boolean
+  /** Defer allocating the instance until a derived class reaches super(). */
+  derivedConstructor?: boolean
   module: boolean
   length: number
   parameterEnd?: number

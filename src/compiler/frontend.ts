@@ -200,301 +200,70 @@ function transformSuperCalls(
 }
 
 interface PrivateDescriptor {
-  name: string
   static: boolean
   kind: 'field' | 'method' | 'accessor'
   storageId: t.Identifier
-  brandId?: t.Identifier
-  implId?: t.Identifier
-  getterId?: t.Identifier
-  setterId?: t.Identifier
+  implementation?: t.FunctionExpression
+  setter?: t.FunctionExpression
 }
 
 // Reserved names are injected after parsing and cannot be declared by source
 // code. LOAD_GLOBAL resolves them to VM-private host intrinsics, so class
 // helpers do not accidentally capture a user's Object/WeakMap/etc. binding.
-function classIntrinsic(name: 'Object' | 'WeakMap' | 'WeakSet' | 'TypeError' | 'ReferenceError' | 'Reflect' | 'PropertyKey' | 'Proxy' | 'FunctionName'): t.Identifier {
+function classIntrinsic(name: 'Object' | 'TypeError' | 'ReferenceError' | 'Reflect' | 'PropertyKey' | 'Proxy' | 'FunctionName'): t.Identifier {
   return t.identifier(`@script-vm/intrinsic/${name}`)
 }
 
-function createPrivateReferenceHelper(kind: 'Field' | 'Accessor'): t.FunctionDeclaration {
-  const field = kind === 'Field'
-  const args = field ? ['map', 'receiver'] : ['receiver', 'brand', 'getter', 'setter']
-  const getArgs = field ? ['map', 'receiver'] : ['receiver', 'brand', 'getter']
-  const setArgs = field ? ['map', 'receiver', 'value'] : ['receiver', 'brand', 'setter', 'value']
-  return t.functionDeclaration(
-    classLocal(`private${kind}Ref`),
-    args.map(name => t.identifier(name)),
-    t.blockStatement([
-      t.returnStatement(t.callExpression(
-        t.memberExpression(classIntrinsic('Object'), t.identifier('defineProperty')),
-        [t.objectExpression([]), t.stringLiteral('value'), t.objectExpression([
-          t.objectProperty(t.identifier('get'), t.functionExpression(null, [], t.blockStatement([
-            t.returnStatement(t.callExpression(classLocal(`private${kind}Get`), getArgs.map(name => t.identifier(name)))),
-          ]))),
-          t.objectProperty(t.identifier('set'), t.functionExpression(null, [t.identifier('value')], t.blockStatement([
-            t.expressionStatement(t.callExpression(classLocal(`private${kind}Set`), setArgs.map(name => t.identifier(name)))),
-          ]))),
-        ])]
-      )),
-    ])
-  )
-}
-
-function createPrivateHelpers(): t.Statement[] {
-  return [
-    createPrivateReferenceHelper('Field'),
-    createPrivateReferenceHelper('Accessor'),
-    t.functionDeclaration(
-      classLocal('privateFieldGet'),
-      [t.identifier('map'), t.identifier('receiver')],
-      t.blockStatement([
-        t.ifStatement(
-          t.unaryExpression('!', t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('has')),
-            [t.identifier('receiver')]
-          )),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot read private member from an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.returnStatement(
-          t.callExpression(t.memberExpression(t.identifier('map'), t.identifier('get')), [t.identifier('receiver')])
-        ),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateFieldSet'),
-      [t.identifier('map'), t.identifier('receiver'), t.identifier('value')],
-      t.blockStatement([
-        t.ifStatement(
-          t.unaryExpression('!', t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('has')),
-            [t.identifier('receiver')]
-          )),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot write private member to an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.expressionStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('set')),
-            [t.identifier('receiver'), t.identifier('value')]
-          )
-        ),
-        t.returnStatement(t.identifier('value')),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateFieldInit'),
-      [t.identifier('map'), t.identifier('receiver'), t.identifier('value')],
-      t.blockStatement([
-        t.ifStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('has')),
-            [t.identifier('receiver')]
-          ),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot initialize the same private elements twice on an object')])
-            ),
-          ])
-        ),
-        t.expressionStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('set')),
-            [t.identifier('receiver'), t.identifier('value')]
-          )
-        ),
-        t.returnStatement(t.identifier('value')),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateMethod'),
-      [t.identifier('receiver'), t.identifier('brand'), t.identifier('fn')],
-      t.blockStatement([
-        t.ifStatement(
-          t.unaryExpression('!', t.callExpression(
-            t.memberExpression(t.identifier('brand'), t.identifier('has')),
-            [t.identifier('receiver')]
-          )),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot access private method on an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.returnStatement(t.identifier('fn')),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateAccessorGet'),
-      [t.identifier('receiver'), t.identifier('brand'), t.identifier('getter')],
-      t.blockStatement([
-        t.ifStatement(
-          t.logicalExpression(
-            '&&',
-            t.identifier('brand'),
-            t.unaryExpression(
-              '!',
-              t.callExpression(
-                t.memberExpression(t.identifier('brand'), t.identifier('has')),
-                [t.identifier('receiver')]
-              )
-            )
-          ),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot access private accessor on an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.returnStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('getter'), t.identifier('call')),
-            [t.identifier('receiver')]
-          )
-        ),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateAccessorSet'),
-      [t.identifier('receiver'), t.identifier('brand'), t.identifier('setter'), t.identifier('value')],
-      t.blockStatement([
-        t.ifStatement(
-          t.logicalExpression(
-            '&&',
-            t.identifier('brand'),
-            t.unaryExpression(
-              '!',
-              t.callExpression(
-                t.memberExpression(t.identifier('brand'), t.identifier('has')),
-                [t.identifier('receiver')]
-              )
-            )
-          ),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot access private accessor on an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.expressionStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('setter'), t.identifier('call')),
-            [t.identifier('receiver'), t.identifier('value')]
-          )
-        ),
-        t.returnStatement(t.identifier('value')),
-      ])
-    ),
-  ]
-}
-
-// Keep assignment/update nodes intact so ordinary lowering owns operator semantics.
-// The reference helpers capture the receiver once and defer brand/accessor checks
-// until GetValue/PutValue, including after the RHS for a simple assignment.
-function privateWriteReference(descriptor: PrivateDescriptor, receiver: t.Expression): t.MemberExpression {
-  const reference = descriptor.kind === 'accessor'
-    ? t.callExpression(classLocal('privateAccessorRef'), [
-        receiver,
-        descriptor.brandId!,
-        descriptor.getterId ?? t.unaryExpression('void', t.numericLiteral(0)),
-        descriptor.setterId ?? t.unaryExpression('void', t.numericLiteral(0)),
-      ])
-    : t.callExpression(classLocal('privateFieldRef'), [descriptor.storageId, receiver])
-  return t.memberExpression(reference, t.identifier('value'))
+function privateOperation(descriptor: PrivateDescriptor, operation: 'read' | 'reference' | 'forCall' | 'has' | 'init', ...args: t.Expression[]) {
+  return t.callExpression(t.memberExpression(t.cloneNode(descriptor.storageId), t.identifier(operation)), args)
 }
 
 function transformPrivateAst(ast: t.File, descriptors: Map<string, PrivateDescriptor>) {
+  if (!descriptors.size) return
+  // A nested class shadows only names declared in its own body. Its heritage
+  // expression is outside that body's private environment.
+  const descriptorFor = (path: NodePath, name: string) => {
+    const descriptor = descriptors.get(name)
+    if (descriptor && !path.findParent(parent => parent.isClassBody() && parent.node.body.some(member =>
+      (t.isClassPrivateMethod(member) || t.isClassPrivateProperty(member)) && member.key.id.name === name
+    ))) return descriptor
+  }
   traverse(ast, {
-    UpdateExpression(path) {
-      const argument = path.node.argument
-      if (!t.isMemberExpression(argument) || !t.isPrivateName(argument.property)) return
-      const descriptor = descriptors.get(argument.property.id.name)
-      if (!descriptor || descriptor.kind === 'method') return
-      path.node.argument = privateWriteReference(descriptor, argument.object as t.Expression)
-    },
-    AssignmentExpression(path) {
-      const left = path.node.left
-      if (!t.isMemberExpression(left) || !t.isPrivateName(left.property)) return
-      const descriptor = descriptors.get(left.property.id.name)
-      if (!descriptor || descriptor.kind === 'method') return
-      path.node.left = privateWriteReference(descriptor, left.object as t.Expression)
-    },
-    CallExpression: {
-      exit(path) {
-        const callee = path.node.callee
-        if (!t.isMemberExpression(callee) || !t.isPrivateName(callee.property)) return
-        const descriptor = descriptors.get(callee.property.id.name)
-        if (!descriptor || descriptor.kind !== 'method') return
-        const receiver = callee.object as t.Expression
-        path.replaceWith(
-          t.callExpression(
-            t.memberExpression(
-              descriptor.static
-                ? descriptor.storageId
-                : t.callExpression(classLocal('privateMethod'), [receiver, descriptor.brandId!, descriptor.implId!]),
-              t.identifier('call')
-            ),
-            [t.cloneNode(receiver, true), ...path.node.arguments]
-          )
-        )
-        path.skip()
-      },
-    },
-    MemberExpression: {
-      exit(path) {
-        if (!t.isPrivateName(path.node.property)) return
-        if (path.parentPath.isCallExpression({ callee: path.node })) return
-        const descriptor = descriptors.get(path.node.property.id.name)
-        if (!descriptor) return
-        const receiver = path.node.object as t.Expression
-        if (descriptor.kind === 'accessor') {
-          path.replaceWith(t.callExpression(classLocal('privateAccessorGet'), [
-            receiver,
-            descriptor.brandId!,
-            descriptor.getterId ?? t.unaryExpression('void', t.numericLiteral(0)),
-          ]))
-        } else if (descriptor.kind === 'field') {
-          path.replaceWith(t.callExpression(classLocal('privateFieldGet'), [descriptor.storageId, receiver]))
-        } else {
-          path.replaceWith(
-            descriptor.static
-              ? descriptor.storageId
-              : t.callExpression(
-                  t.memberExpression(
-                    t.callExpression(classLocal('privateMethod'), [receiver, descriptor.brandId!, descriptor.implId!]),
-                    t.identifier('bind')
-                  ),
-                  [t.cloneNode(receiver, true)]
-                )
-          )
-        }
-        path.skip()
-      },
-    },
+    BinaryExpression: { exit(path) {
+      const { operator, left, right } = path.node
+      if (operator !== 'in' || !t.isPrivateName(left)) return
+      const descriptor = descriptorFor(path, left.id.name)
+      if (descriptor) path.replaceWith(atSource(privateOperation(descriptor, 'has', right), path.node))
+    } },
+    MemberExpression: { exit(path) {
+      const { property, object } = path.node
+      if (!t.isPrivateName(property)) return
+      const descriptor = descriptorFor(path, property.id.name)
+      if (!descriptor) return
+      const parent = path.parentPath
+      const writes = parent.isAssignmentExpression({ left: path.node }) || parent.isUpdateExpression({ argument: path.node })
+        || parent.isForInStatement({ left: path.node }) || parent.isForOfStatement({ left: path.node })
+      if (writes) {
+        const reference = privateOperation(descriptor, 'reference', object as t.Expression)
+        path.replaceWith(atSource(t.memberExpression(reference, t.identifier('value')), path.node))
+      } else {
+        const operation = parent.isCallExpression({ callee: path.node }) ? 'forCall' : 'read'
+        path.replaceWith(atSource(privateOperation(descriptor, operation, object as t.Expression), path.node))
+      }
+      path.skip()
+    } },
   })
 }
 
-function transformPrivateReferences(targetNode: t.Node, descriptors: Map<string, PrivateDescriptor>, _classId: t.Identifier) {
-  const ast = t.file(t.program([t.expressionStatement(targetNode as t.Expression)]))
+function transformPrivateReferences(expression: t.Expression, descriptors: Map<string, PrivateDescriptor>) {
+  const ast = t.file(t.program([t.expressionStatement(expression)]))
   transformPrivateAst(ast, descriptors)
   return (ast.program.body[0] as t.ExpressionStatement).expression
 }
 
-function transformPrivateBody(bodyStatements: t.Statement[], descriptors: Map<string, PrivateDescriptor>, _classId: t.Identifier) {
-  const ast = t.file(t.program([
-    t.functionDeclaration(t.identifier('_tmp_private'), [], t.blockStatement(bodyStatements)),
-  ]))
-  transformPrivateAst(ast, descriptors)
-  const transformed = [...(ast.program.body[0] as t.FunctionDeclaration).body.body]
-  bodyStatements.length = 0
-  bodyStatements.push(...transformed)
+function transformPrivateBody(bodyStatements: t.Statement[], descriptors: Map<string, PrivateDescriptor>) {
+  const fn = t.functionDeclaration(t.identifier('_tmp_private'), [], t.blockStatement(bodyStatements))
+  transformPrivateAst(t.file(t.program([fn])), descriptors)
 }
 
 function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, classId: t.Identifier, namespace: string): t.Expression {
@@ -505,9 +274,9 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   const statements: t.Statement[] = []
   const superParam = superClass ? classLocal('super') : null
   const methodInitializers: t.Statement[] = []
+  const staticMethodInitializers: t.Statement[] = []
   const privateDescriptors = new Map<string, PrivateDescriptor>()
-  const helperStatements = createPrivateHelpers()
-  helperStatements.push(...classHelper(`
+  const helperStatements = classHelper(`
     function superRef(home, receiver, key) {
       var base = Object.getPrototypeOf(home);
       var converted = false;
@@ -533,109 +302,44 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
       if (kind === 'value') descriptor.writable = true;
       Object.defineProperty(target, key, descriptor);
     }
-  `, ['superRef', 'deleteSuper', 'defineMethod']))
+  `, ['superRef', 'deleteSuper', 'defineMethod'])
 
-  if (body.some((member) => t.isClassAccessorProperty(member) || t.isClassPrivateProperty(member) && member.static && !member.value && false)) {
-    // keep placeholder to avoid unsupported syntax slipping through silently
-  }
-
+  // Collect declarations before rewriting any bodies, including both halves of
+  // private accessors. All methods are installed before any field initializer.
   for (const member of body) {
-    if (t.isClassPrivateMethod(member)) {
-      const name = member.key.id.name
-      if (member.kind === 'get' || member.kind === 'set') {
-        // Private accessor: get #x() / set #x()
-        let descriptor = privateDescriptors.get(name)
-        if (!descriptor) {
-          const brandId = classLocal(`private-${classId.name}-${name}-brand`)
-          descriptor = {
-            name,
-            static: member.static,
-            kind: 'accessor',
-            storageId: brandId,
-            brandId,
-          }
-          privateDescriptors.set(name, descriptor)
-          helperStatements.push(
-            t.variableDeclaration('var', [t.variableDeclarator(brandId, t.newExpression(classIntrinsic('WeakSet'), []))])
-          )
-          const initializeBrand = t.expressionStatement(
-            t.callExpression(t.memberExpression(brandId, t.identifier('add')), [member.static ? classId : t.thisExpression()])
-          )
-          if (member.static) helperStatements.push(initializeBrand)
-          else methodInitializers.push(initializeBrand)
-        }
-
-        const accessorImplId = classLocal(`private-${classId.name}-${member.kind}-${name}`)
-        if (member.kind === 'get') {
-          descriptor.getterId = accessorImplId
-        } else {
-          descriptor.setterId = accessorImplId
-        }
-
-        continue
-      }
-      const implId = classLocal(`private-${classId.name}-${name}-impl`)
-      if (member.static) {
-        privateDescriptors.set(name, {
-          name,
-          static: true,
-          kind: 'method',
-          storageId: implId,
-        })
-      } else {
-        const brandId = classLocal(`private-${classId.name}-${name}-brand`)
-        privateDescriptors.set(name, {
-          name,
-          static: false,
-          kind: 'method',
-          storageId: brandId,
-          brandId,
-          implId,
-        })
-        helperStatements.push(
-          t.variableDeclaration('var', [t.variableDeclarator(brandId, t.newExpression(classIntrinsic('WeakSet'), []))])
-        )
-        methodInitializers.push(
-          t.expressionStatement(
-            t.callExpression(t.memberExpression(brandId, t.identifier('add')), [t.thisExpression()])
-          )
-        )
-      }
-
-      continue
-    }
-
-    if (t.isClassPrivateProperty(member)) {
-      const name = member.key.id.name
-      const storageId = classLocal(`private-${classId.name}-${name}`)
-      privateDescriptors.set(name, {
-        name,
-        static: member.static,
-        kind: 'field',
-        storageId,
-      })
-
-      helperStatements.push(
-        t.variableDeclaration('var', [t.variableDeclarator(storageId, t.newExpression(classIntrinsic('WeakMap'), []))])
-      )
-    }
+    if (!t.isClassPrivateMethod(member) && !t.isClassPrivateProperty(member)) continue
+    const name = member.key.id.name
+    privateDescriptors.set(name, {
+      kind: t.isClassPrivateProperty(member) ? 'field' : member.kind === 'method' ? 'method' : 'accessor',
+      static: member.static,
+      storageId: classLocal(`private-${name}`),
+    })
   }
 
-  // Private bodies can refer to members declared later in the class, or to the
-  // other half of an accessor pair, so transform after descriptor registration.
   for (const member of body) {
     if (!t.isClassPrivateMethod(member)) continue
-    const descriptor = privateDescriptors.get(member.key.id.name)!
-    const implId = member.kind === 'get' ? descriptor.getterId!
-      : member.kind === 'set' ? descriptor.setterId!
-      : descriptor.implId ?? descriptor.storageId
+    const name = member.key.id.name
+    const descriptor = privateDescriptors.get(name)!
     const methodBody = t.cloneNode(member.body, true)
     transformSuperCalls(methodBody.body, classId, member.static)
-    transformPrivateBody(methodBody.body, privateDescriptors, classId)
+    transformPrivateBody(methodBody.body, privateDescriptors)
     methodBody.directives = [t.directive(t.directiveLiteral('use strict'))]
     const impl = t.functionExpression(null, member.params as t.Identifier[], methodBody, member.generator, member.async)
-    impl.extra = { ...member.extra, scriptVmMethod: true }
-    helperStatements.push(t.variableDeclaration('var', [t.variableDeclarator(implId, impl)]))
+    impl.extra = { ...member.extra, scriptVmMethod: true, vmFunctionName: '#' + name }
+    if (member.kind === 'set') descriptor.setter = impl
+    else descriptor.implementation = impl
+  }
+
+  for (const descriptor of privateDescriptors.values()) {
+    const absent = () => t.unaryExpression('void', t.numericLiteral(0))
+    const create = iteratorIntrinsic('CreatePrivateElement', [
+      t.stringLiteral(descriptor.kind), descriptor.implementation ?? absent(), descriptor.setter ?? absent(),
+    ])
+    helperStatements.push(t.variableDeclaration('const', [t.variableDeclarator(descriptor.storageId, create)]))
+    if (descriptor.kind !== 'field') {
+      const initializers = descriptor.static ? staticMethodInitializers : methodInitializers
+      initializers.push(t.expressionStatement(privateOperation(descriptor, 'init', t.thisExpression())))
+    }
   }
 
   statements.push(...helperStatements)
@@ -653,7 +357,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
       return param
     })
     constructorBody = [...constructorMethod.body.body]
-    transformPrivateBody(constructorBody, privateDescriptors, classId)
+    transformPrivateBody(constructorBody, privateDescriptors)
   } else if (superClass) {
     constructorBody = [
       t.expressionStatement(
@@ -667,75 +371,72 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   }
 
   const orderedInstanceInitializers = [...methodInitializers]
-  const orderedStaticAssignments: t.Statement[] = []
+  const orderedStaticAssignments = [...staticMethodInitializers]
+  const fieldKeys = new Map<t.ClassProperty, t.VariableDeclaration>()
 
   for (const member of body) {
-    if (t.isClassPrivateProperty(member)) {
-      const descriptor = privateDescriptors.get(member.key.id.name)!
-      const initExpr = member.value
-        ? transformPrivateReferences(t.cloneNode(member.value, true), privateDescriptors, classId) as t.Expression
-        : t.identifier('undefined')
+    if (t.isStaticBlock(member)) {
+      const block = member.body.map(statement => t.cloneNode(statement, true))
+      transformPrivateBody(block, privateDescriptors)
+      transformSuperCalls(block, classId, true)
+      // Each block has a separate var scope and the class as its receiver.
+      orderedStaticAssignments.push(t.expressionStatement(iteratorIntrinsic('Apply', [
+        t.functionExpression(null, [], strictClassBody(block)), t.cloneNode(classId), t.arrayExpression([]),
+      ])))
+      continue
+    }
+    if (!t.isClassProperty(member) && !t.isClassPrivateProperty(member)) continue
 
-      if (member.static) {
-        orderedStaticAssignments.push(
-          t.expressionStatement(t.callExpression(classLocal('privateFieldInit'), [descriptor.storageId, classId, initExpr]))
-        )
-      } else {
-        orderedInstanceInitializers.push(
-          t.expressionStatement(
-            t.callExpression(classLocal('privateFieldInit'), [descriptor.storageId, t.thisExpression(), initExpr])
-          )
-        )
-      }
+    const initializers = member.static ? orderedStaticAssignments : orderedInstanceInitializers
+    const temporaries = member.extra?.vmFieldTemporaries as t.Statement[] | undefined
+    if (temporaries) initializers.push(...temporaries)
+    const value = member.value
+      ? transformPrivateReferences(t.cloneNode(member.value, true), privateDescriptors)
+      : t.unaryExpression('void', t.numericLiteral(0))
+    const anonymous = t.isArrowFunctionExpression(value) || t.isFunctionExpression(value) && !value.id
+    if (t.isClassPrivateProperty(member)) {
+      const name = member.key.id.name
+      if (anonymous || t.isClassExpression(value) && !value.id) value.extra = { ...value.extra, vmFunctionName: '#' + name }
+      const init = privateOperation(privateDescriptors.get(name)!, 'init', t.thisExpression(), value)
+      initializers.push(t.expressionStatement(atSource(init, member)))
       continue
     }
 
-    if (t.isClassProperty(member)) {
-      const value = member.value
-        ? transformPrivateReferences(t.cloneNode(member.value, true), privateDescriptors, classId) as t.Expression
-        : t.identifier('undefined')
-      if (member.static) {
-        orderedStaticAssignments.push(
-          t.expressionStatement(
-            t.assignmentExpression(
-              '=',
-              t.memberExpression(classId, member.key as t.Expression, member.computed),
-              value
-            )
-          )
-        )
-      } else {
-        const left = t.memberExpression(t.thisExpression(), member.key as t.Expression, member.computed)
-        orderedInstanceInitializers.push(
-          t.expressionStatement(t.assignmentExpression('=', left, value))
-        )
-      }
+    let key: t.Expression
+    if (member.computed) {
+      // Compute and coerce the key once during class definition, interleaved
+      // with method keys. Only the value expression runs per instance.
+      key = classLocal(`field-key-${fieldKeys.size}`)
+      const expression = transformPrivateReferences(member.key as t.Expression, privateDescriptors)
+      fieldKeys.set(member, t.variableDeclaration('const', [
+        t.variableDeclarator(key, iteratorIntrinsic('PropertyKey', [expression])),
+      ]))
+    } else {
+      key = t.isIdentifier(member.key) ? t.stringLiteral(member.key.name)
+        : t.isNumericLiteral(member.key) ? t.stringLiteral(String(member.key.value)) : member.key as t.Expression
     }
+    if (t.isClassExpression(value) && !value.id) value.extra = { ...value.extra, vmClassNameExpression: key }
+    const define = iteratorIntrinsic('ObjectDefineData', [
+      t.thisExpression(), t.cloneNode(key), value, t.booleanLiteral(anonymous),
+    ])
+    initializers.push(t.expressionStatement(atSource(define, member)))
+  }
 
-    if ((t as any).isStaticBlock && (t as any).isStaticBlock(member)) {
-      const blockBody = (member as any).body as t.Statement[]
-      const transformedBody = blockBody.map(stmt => {
-        const cloned = t.cloneNode(stmt, true)
-        transformPrivateBody([cloned], privateDescriptors, classId)
-        return cloned
-      })
-      orderedStaticAssignments.push(
-        t.expressionStatement(
-          t.callExpression(
-            t.memberExpression(
-              t.functionExpression(null, [], t.blockStatement(transformedBody)),
-              t.identifier('call')
-            ),
-            [t.cloneNode(classId)]
-          )
-        )
-      )
-    }
+  // Field expressions close over the class environment, never over constructor
+  // parameters, its local variables or its new.target. Derived classes call
+  // this initializer with the object returned by super(), after binding this.
+  const initializeInstance: t.Statement[] = []
+  if (orderedInstanceInitializers.length) {
+    transformSuperCalls(orderedInstanceInitializers, classId)
+    const initialize = classLocal('initializeInstance')
+    statements.push(t.functionDeclaration(initialize, [], strictClassBody(orderedInstanceInitializers)))
+    initializeInstance.push(t.expressionStatement(iteratorIntrinsic('Apply', [
+      t.cloneNode(initialize), superClass ? classLocal('thisValue') : t.thisExpression(), t.arrayExpression([]),
+    ])))
   }
 
   if (superClass) {
     transformSuperCalls(constructorBody, classId, false, true)
-    transformSuperCalls(orderedInstanceInitializers, classId, false, true)
     const helpers = classHelper(`
       var thisValue, returnValue;
       function getThis() {
@@ -756,7 +457,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
       }
     `, ['thisValue', 'returnValue', 'getThis', 'initThis', 'finish'])
     const initializer = helpers.find(statement => t.isFunctionDeclaration(statement) && statement.id?.name === classLocal('initThis').name) as t.FunctionDeclaration
-    initializer.body.body.splice(2, 0, ...orderedInstanceInitializers)
+    initializer.body.body.splice(2, 0, ...initializeInstance)
     const parameterEnd = constructorBody.findIndex(statement => statement.extra?.vmParameterPreludeEnd)
     const parameterPrelude = parameterEnd < 0 ? [] : constructorBody.splice(0, parameterEnd + 1)
     const returnBlock = t.blockStatement([
@@ -774,7 +475,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
     ]
   } else {
     transformSuperCalls(constructorBody, classId)
-    constructorBody.unshift(...orderedInstanceInitializers)
+    constructorBody.unshift(...initializeInstance)
   }
   constructorBody.unshift(t.ifStatement(
     t.unaryExpression('!', t.metaProperty(t.identifier('new'), t.identifier('target'))),
@@ -784,6 +485,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   constructor.extra = {
     ...node.extra, ...constructorMethod?.extra,
     vmFunctionName: node.extra?.vmFunctionName ?? node.id?.name ?? '',
+    vmDerivedConstructor: Boolean(superClass),
   }
   statements.push(constructor)
 
@@ -846,7 +548,11 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   )))
 
   for (const member of body) {
-    if (t.isClassProperty(member) || t.isClassPrivateProperty(member) || t.isClassPrivateMethod(member)) continue
+    if (t.isClassProperty(member)) {
+      const key = fieldKeys.get(member)
+      if (key) statements.push(key)
+      continue
+    }
 
     if (!t.isClassMethod(member) || member.kind === 'constructor') {
       continue
@@ -854,7 +560,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
 
     const methodBody = t.cloneNode(member.body, true)
     transformSuperCalls(methodBody.body, classId, member.static)
-    transformPrivateBody(methodBody.body, privateDescriptors, classId)
+    transformPrivateBody(methodBody.body, privateDescriptors)
     methodBody.directives = [t.directive(t.directiveLiteral('use strict'))]
     const fn = t.functionExpression(
       null,
@@ -864,7 +570,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
       member.async
     )
     fn.extra = { ...member.extra, scriptVmMethod: true }
-    const key = member.computed ? member.key as t.Expression
+    const key = member.computed ? transformPrivateReferences(member.key as t.Expression, privateDescriptors)
       : t.isIdentifier(member.key) ? t.stringLiteral(member.key.name) : member.key as t.Expression
 
     statements.push(t.expressionStatement(t.callExpression(classLocal('defineMethod'), [
@@ -880,13 +586,9 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   if (orderedStaticAssignments.length > 0) {
     transformSuperCalls(orderedStaticAssignments, classId, true)
     // Static field initializers evaluate with the class as their `this` value.
-    statements.push(t.expressionStatement(t.callExpression(
-      t.memberExpression(
-        t.functionExpression(null, [], t.blockStatement(orderedStaticAssignments)),
-        t.identifier('call')
-      ),
-      [t.cloneNode(classId)]
-    )))
+    statements.push(t.expressionStatement(iteratorIntrinsic('Apply', [
+      t.functionExpression(null, [], strictClassBody(orderedStaticAssignments)), t.cloneNode(classId), t.arrayExpression([]),
+    ])))
   }
 
   statements.push(t.expressionStatement(classId))

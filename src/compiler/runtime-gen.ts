@@ -169,6 +169,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       case '@script-vm/intrinsic/ObjectRest': return objectRest;
       case '@script-vm/intrinsic/PropertyKey': return propertyKey;
       case '@script-vm/intrinsic/FunctionName': return classFunctionName;
+      case '@script-vm/intrinsic/CreatePrivateElement': return createPrivateElement;
       case '@script-vm/intrinsic/EnumerateKeys': return function(value) { return syncFrame(enumerateKeys(value)); };
       case '@script-vm/intrinsic/FlattenArrays': return flattenArrays;
       case '@script-vm/intrinsic/Apply': return iteratorIntrinsicApply;
@@ -684,6 +685,19 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
         return executeSync(functionId, parentEnv, receiver, argumentValues(values, closure), target)
       }
       closure = function () { 'use strict'; return entry(this, arguments, new.target) }
+      if (argumentsOwn(meta, 'derivedConstructor') && meta.derivedConstructor) {
+        // Ordinary [[Construct]] eagerly reads newTarget.prototype. Derived
+        // constructors defer that operation to the base reached by super(),
+        // and may throw or return an object without ever allocating this.
+        closure = new intrinsicProxy(closure, {
+          __proto__: null,
+          // The trap already receives a fresh argument array. Slicing it would
+          // consult user-defined Array species. Class arguments are unmapped.
+          construct: function(_, values, target) {
+            return executeSync(functionId, parentEnv, undefined, values, target)
+          }
+        })
+      }
     }
     intrinsicObjectDefineProperty(closure, 'name', {
       value: meta.name === null ? '' : meta.name,
