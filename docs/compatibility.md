@@ -23,7 +23,7 @@ Pass ordinary JavaScript to the existing API or CLI. The compiler lowers support
 
 The default `runtime: 'auto'` assembles only the interpreter instructions and helper dependencies required by all compiled functions. `runtime: 'full'` retains the complete interpreter for diagnosis. Both modes use the same bytecode; selecting the full runtime does not add language support or remove any limits documented here. See [runtime assembly](runtime-assembly.md).
 
-Unsupported dependency-linking cases still produce a compiler error. Host built-ins remain a runtime requirement, and uncovered semantics are not a promise of compatibility. The known limits below belong to this library's implementation backlog.
+Unsupported dependency-linking cases still produce a compiler error. Host built-ins remain a runtime requirement, and uncovered semantics are not a promise of compatibility. The known limits below belong to this library's implementation backlog. Decisions and evidence for dynamic source, proper tail calls, script global lexical bindings, reflection and host built-ins are collected in the [ES2015 boundary audit](es2015-boundaries.md).
 
 ## Deployment target
 

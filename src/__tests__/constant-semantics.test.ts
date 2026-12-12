@@ -10,7 +10,7 @@ describe('constant preservation', () => {
     'globalThis.__result = [null, 1e400, 2e400, -1e400]',
     'globalThis.__result = [1 / -0, 1 / 0, Object.is(-0, 0)]',
     'globalThis.__result = ["Infinity", "NaN", "undefined", "-0", "</script>"]',
-  ])('matches native execution: %s', expectEquivalent)
+  ])('matches native execution: %s', (source: string) => expectEquivalent(source))
 
   it('serializes primitive constants without loss or identifier lookup', () => {
     const constantPool = [undefined, null, NaN, Infinity, -Infinity, -0, 0, 123n, true, '"}; throw 1; //']

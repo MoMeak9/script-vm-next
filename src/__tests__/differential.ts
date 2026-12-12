@@ -42,12 +42,12 @@ function observe(source: string) {
   return { result: structuredClone(context.__result), logs, error }
 }
 
-export function expectEquivalent(source: string): void {
+export function expectEquivalent(source: string, options: Parameters<typeof transform>[1] = {}): void {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'script-vm-differential-'))
   try {
     const input = path.join(directory, 'input.js')
     fs.writeFileSync(input, source)
-    const code = transform(input, { format: 'iife' })
+    const code = transform(input, { format: 'iife', ...options })
     expect(observe(code)).toStrictEqual(observe(source))
   } finally {
     fs.rmSync(directory, { recursive: true, force: true })

@@ -109,6 +109,52 @@ describe('with statement identifier resolution', () => {
     `)
   })
 
+  it('lets the with object shadow the arguments binding', () => {
+    expectEquivalent(`
+      function f(a) {
+        var object = { arguments: function () { return [this === object, arguments.length] } };
+        var results;
+        with (object) { results = [arguments(1, 2), typeof arguments]; }
+        with ({ arguments: 42 }) {
+          results.push(arguments, typeof arguments, (() => arguments)());
+          arguments++;
+          results.push(arguments);
+          arguments = arguments + 1;
+          results.push(arguments);
+          results.push(delete arguments, arguments.length, arguments[0]);
+        }
+        return results;
+      }
+      globalThis.__result = f(7);
+    `)
+  })
+
+  it('falls back to the outer arguments object when the with object lacks it', () => {
+    expectEquivalent(`
+      function f(a) {
+        var results = [];
+        with ({}) { results.push(typeof arguments, arguments.length, arguments[0], Object.prototype.toString.call(arguments)); }
+        with ({ arguments: 5 }) { with ({ other: 1 }) { results.push(arguments); } }
+        return results;
+      }
+      globalThis.__result = f(7, 8);
+    `)
+  })
+
+  it('keeps arguments of functions declared inside the with body their own', () => {
+    expectEquivalent(`
+      function f(a) {
+        with ({ arguments: 42 }) {
+          return [
+            (function () { return arguments.length })(7, 8),
+            (function named() { return arguments[0] })(9),
+          ];
+        }
+      }
+      globalThis.__result = f(1);
+    `)
+  })
+
   it('does not resolve compiler-inserted undefined values through the object', () => {
     expectEquivalent(`
       var u = undefined, object = null, call = null;

@@ -168,6 +168,7 @@
     {"path": "README.md", "elements": ["entity.package", "attr.package.api", "attr.package.cli", "rule.no-consumer-transpilation"]},
     {"path": "README.zh-CN.md", "elements": ["entity.package", "attr.package.api", "attr.package.cli", "rule.no-consumer-transpilation"]},
     {"path": "docs/compatibility.md", "elements": ["entity.compatibility-matrix", "attr.compatibility-matrix.verified-cases", "attr.compatibility-matrix.boundaries", "rel.compatibility-describes-package", "rule.compatibility-is-current-behavior", "rule.no-consumer-transpilation"]},
+    {"path": "docs/es2015-boundaries.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
     {"path": "docs/class-lexical-semantics.md", "elements": ["entity.semantic-area", "rel.semantic-area-details-compatibility"]},
     {"path": "docs/es2015-object-semantics.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
     {"path": "docs/function-environments.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility"]},
