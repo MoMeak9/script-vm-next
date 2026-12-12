@@ -67,6 +67,12 @@
       "name": "Build-tool plugins",
       "bounded_question": "How will script-vm-next integrate into Vite/webpack/Rollup/esbuild/Rspack/Babel build pipelines as a plugin, and in what phased order?",
       "attributes": ["attr.build-tool-plugins.integration-model", "attr.build-tool-plugins.roadmap"]
+    },
+    {
+      "id": "entity.ai-usage-notice",
+      "name": "Release metadata and AI usage declarations",
+      "bounded_question": "Which names and notices remain in release files and how do the tests verify them?",
+      "attributes": ["attr.ai-usage-notice.metadata", "attr.ai-usage-notice.declaration", "attr.ai-usage-notice.injection-safety"]
     }
   ],
   "attributes": [
@@ -83,7 +89,10 @@
     {"id": "attr.architecture-tutorial.chapter", "name": "Chapter", "owner": "entity.architecture-tutorial"},
     {"id": "attr.from-zero-tutorial.chapter", "name": "Chapter", "owner": "entity.from-zero-tutorial"},
     {"id": "attr.build-tool-plugins.integration-model", "name": "Integration model and prerequisites", "owner": "entity.build-tool-plugins"},
-    {"id": "attr.build-tool-plugins.roadmap", "name": "Phased delivery roadmap", "owner": "entity.build-tool-plugins"}
+    {"id": "attr.build-tool-plugins.roadmap", "name": "Phased delivery roadmap", "owner": "entity.build-tool-plugins"},
+    {"id": "attr.ai-usage-notice.metadata", "name": "Release metadata and exposure measurements", "owner": "entity.ai-usage-notice"},
+    {"id": "attr.ai-usage-notice.declaration", "name": "Opt-in declaration banner (aiNotice / --ai-notice)", "owner": "entity.ai-usage-notice"},
+    {"id": "attr.ai-usage-notice.injection-safety", "name": "Injection-safe encoding of publisher-supplied fields", "owner": "entity.ai-usage-notice"}
   ],
   "relations": [
     {"id": "rel.semantic-area-details-compatibility", "type": "details", "from": "entity.semantic-area", "to": "entity.compatibility-matrix"},
@@ -95,7 +104,8 @@
     {"id": "rel.integration-evidences-package", "type": "evidences", "from": "entity.integration-evidence", "to": "entity.package"},
     {"id": "rel.architecture-tutorial-teaches-package", "type": "teaches", "from": "entity.architecture-tutorial", "to": "entity.package"},
     {"id": "rel.from-zero-tutorial-teaches-package", "type": "teaches", "from": "entity.from-zero-tutorial", "to": "entity.package"},
-    {"id": "rel.build-tool-plugins-configures-package", "type": "configures", "from": "entity.build-tool-plugins", "to": "entity.package"}
+    {"id": "rel.build-tool-plugins-configures-package", "type": "configures", "from": "entity.build-tool-plugins", "to": "entity.package"},
+    {"id": "rel.ai-usage-notice-configures-package", "type": "configures", "from": "entity.ai-usage-notice", "to": "entity.package"}
   ],
   "rules": [
     {
@@ -137,6 +147,21 @@
       "id": "rule.build-tool-plugins-design-status",
       "statement": "Delivered and documented in the README: the entry-mode plugins for Vite, Rollup, webpack, esbuild and Rspack, the file API's `watchFiles` and `preserveExternals`, `compileModule()`, source maps, the shared runtime, per-module mode, Vite dev HMR and the Babel plugin, all documented in the README; a new host adapter or mode may not be claimed until its minimal example and automated acceptance pass.",
       "traces": ["docs/build-tool-plugins.md", "README.md", "src/__tests__/vite-plugin.test.ts", "src/__tests__/compile-module.test.ts", "scripts/test-plugins.mjs", "demo/e2e/plugin-hmr.spec.ts"]
+    },
+    {
+      "id": "rule.strip-metadata",
+      "statement": "stripMetadata omits compiler-only data and selected slot names while preserving observable names and values. It rejects debug information and source maps. Tests measure the emitted and minified JS independently of the declaration.",
+      "traces": ["docs/ai-usage-notice.md", "src/__tests__/release-output.test.ts"]
+    },
+    {
+      "id": "rule.ai-notice-opt-in",
+      "statement": "Only explicit aiNotice or --ai-notice configuration enables a publisher header. Release tests check the complete default clauses in the final IIFE, ESM and CJS files.",
+      "traces": ["docs/ai-usage-notice.md", "README.md", "src/__tests__/release-output.test.ts"]
+    },
+    {
+      "id": "rule.ai-notice-injection-safe",
+      "statement": "The compiler encodes the publisher header and the separate source license comments so neither can introduce executable statements.",
+      "traces": ["docs/ai-usage-notice.md", "src/__tests__/ai-notice.test.ts"]
     }
   ],
   "pages": [
@@ -174,6 +199,7 @@
     {"path": "docs/from-zero-jsvm/10-objects-arrays-properties.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
     {"path": "docs/from-zero-jsvm/11-pack-modules-cli-debug.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
     {"path": "docs/from-zero-jsvm/12-complete-mini-jsvm-review.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
-    {"path": "docs/build-tool-plugins.md", "elements": ["entity.build-tool-plugins", "attr.build-tool-plugins.integration-model", "attr.build-tool-plugins.roadmap", "rel.build-tool-plugins-configures-package", "rule.build-tool-plugins-design-status"]}
+    {"path": "docs/build-tool-plugins.md", "elements": ["entity.build-tool-plugins", "attr.build-tool-plugins.integration-model", "attr.build-tool-plugins.roadmap", "rel.build-tool-plugins-configures-package", "rule.build-tool-plugins-design-status"]},
+    {"path": "docs/ai-usage-notice.md", "elements": ["entity.ai-usage-notice", "attr.ai-usage-notice.metadata", "attr.ai-usage-notice.declaration", "attr.ai-usage-notice.injection-safety", "rel.ai-usage-notice-configures-package", "rule.strip-metadata", "rule.ai-notice-opt-in", "rule.ai-notice-injection-safe"]}
   ]
 }

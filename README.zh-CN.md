@@ -80,7 +80,12 @@ const code = transform('./input.js', { format: 'iife' })
 
 `compile(inputPath, outputPath?, options?)` 和 `transform(inputPath, options?)` 都以文件路径作为输入。`transform` 返回生成代码字符串；`compile` 返回与源码 API 相同的 `{ code, artifact }` 结构。省略 `outputPath` 时，会根据最终格式在输入文件旁写入 `.vm.js`、`.vm.mjs` 或 `.vm.cjs` 文件；传入 `null` 则不写文件。
 
-文件 API 支持 `format: 'auto' | 'iife' | 'esm' | 'cjs'`、`runtime: 'auto' | 'full'`（默认为 `auto`）、`bundle`（默认为 `true`）、`external: string[]`、`preserveExternals`（把 `external` 中的 ESM specifier 原样保留，而不解析为绝对文件 URL，交给宿主打包器处理）、`debug` 和 `sourcemap`。自动格式检测会结合文件扩展名与模块语法。模块加载和输出格式的当前边界见[兼容性矩阵（英文）](docs/compatibility.md)。预留的 `obfuscate` 选项尚未实现，传入后会被拒绝。
+文件 API 支持 `format: 'auto' | 'iife' | 'esm' | 'cjs'`、`runtime: 'auto' | 'full'`（默认为 `auto`）、`bundle`（默认为 `true`）、`external: string[]`、`preserveExternals`（把 `external` 中的 ESM specifier 原样保留，而不解析为绝对文件 URL，交给宿主打包器处理）、`debug`、`sourcemap`、`stripMetadata` 和 `aiNotice`。自动格式检测会结合文件扩展名与模块语法。模块加载和输出格式的当前边界见[兼容性矩阵（英文）](docs/compatibility.md)。预留的 `obfuscate` 选项尚未实现，传入后会被拒绝。
+
+发布时，文件 API、`compileSource` 和 `compileModule` 都可独立开启以下两个选项，默认均关闭。
+
+- `stripMetadata: true` 从 JS 中移除编译器专用信息和部分局部绑定名，保留可观察的函数名、报错所需的名字及业务字符串。它与 `debug`、`sourcemap` 互斥。请使用干净的发布目录，勿分发包含完整元数据的 `artifact` 和路径列表 `watchFiles`。
+- `aiNotice: true` 在 IIFE、ESM 和 CJS 文件头写入 AI 使用声明。`aiNotice: { publisher, text }` 可指定权利人或替换正文。第三方可以忽略或删除声明。使用 esbuild 压缩时请设置 `legalComments: 'inline'`，并检查最终文件。详见[发布元数据、声明及验收数据](docs/ai-usage-notice.md)。
 
 传入 `sourcemap: true` 时，返回值的 `map` 中带有 source map v3。映射覆盖序列化程序中每条字节码指令的起点：每个起点都对应它所编译自的语句或表达式在原文件中的行列，覆盖入口和所有被内联的模块。解释器与包装代码不参与映射，因此调试器无法按原始源码单步执行。写出输出文件时，map 以 `<output>.map` 写在旁边，sources 使用相对路径，输出末尾附 `sourceMappingURL` 注释。`compileSource` 和 `compileModule` 也接受 `sourcemap` 选项，以 `filename` 作为来源。VM 抛出的异常栈暂不报告原始位置。
 
@@ -99,7 +104,7 @@ const { code } = compileModule(
 
 `compileModule(source, options?)` 把以字符串给出的单个 ES 模块虚拟化，返回 ESM 格式的 `{ code, artifact }`。它不读文件、不运行解析器，也不执行输入；`filename` 只用于诊断，可以不存在。所有依赖都保留为原生 import，原始 specifier（含相对路径、alias 和 query）和源码顺序不变，包括副作用导入，由构建工具的解析器链接（`externalizeAll`，也是唯一模式）。`export * from` 和对导入绑定的再导出由宿主原生链接。本地导出是 VM 模块的实时绑定；缺失的命名导入仍是原生链接期 `SyntaxError`。
 
-原生模块与虚拟化模块形成循环时，结果遵循原生 ESM 的实例化语义：导出的函数声明可以在模块求值前调用（首次调用时实例化 VM 模块），`export var` 读到 `undefined`，其他导出在未初始化时抛出 `ReferenceError`。在首次调用前取得的导出函数是转发包装，而不是 VM 函数本身。VM 模块体仍在求值期间，原生模块回调读取它的 `let`、`const`、`class` 和 `var` 导出会得到 `undefined`，直到模块体执行完毕。选项为 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap` 和 `externalizeAll: true`。`import.meta` 就是宿主模块自身的对象（因此 `import.meta.url`、`import.meta.resolve` 和构建工具的 `import.meta.hot` 均可用）；字面量 `import('./x.js')` 会发出为原生 `import()` 表达式，打包器可以分析并拆分 chunk；每个模块各自持有动态导入钩子。不支持 import attributes 和顶层 `await`。
+原生模块与虚拟化模块形成循环时，结果遵循原生 ESM 的实例化语义：导出的函数声明可以在模块求值前调用（首次调用时实例化 VM 模块），`export var` 读到 `undefined`，其他导出在未初始化时抛出 `ReferenceError`。在首次调用前取得的导出函数是转发包装，而不是 VM 函数本身。VM 模块体仍在求值期间，原生模块回调读取它的 `let`、`const`、`class` 和 `var` 导出会得到 `undefined`，直到模块体执行完毕。选项为 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap`、`stripMetadata`、`aiNotice` 和 `externalizeAll: true`。`import.meta` 就是宿主模块自身的对象（因此 `import.meta.url`、`import.meta.resolve` 和构建工具的 `import.meta.hot` 均可用）；字面量 `import('./x.js')` 会发出为原生 `import()` 表达式，打包器可以分析并拆分 chunk；每个模块各自持有动态导入钩子。不支持 import attributes 和顶层 `await`。
 
 默认情况下每个产物各自内嵌一份解释器。同一构建中的模块也可以共享一份解释器：
 
@@ -171,7 +176,7 @@ node output.vm.js
 npx @momeak/script-vm-next --help
 ```
 
-也支持 `transform` 子命令。选项包括 `--format auto|iife|esm|cjs`、`--runtime auto|full`（默认为 `auto`）、`--no-bundle`、`--external module-a,module-b`、`--debug` 和 `--sourcemap`（写出 `<output>.map`）。编译失败时返回非零退出码，并输出诊断代码；可获取源代码位置时，也会一并报告。
+也支持 `transform` 子命令。选项包括 `--format auto|iife|esm|cjs`、`--runtime auto|full`（默认为 `auto`）、`--no-bundle`、`--external module-a,module-b`、`--debug`、`--sourcemap`（写出 `<output>.map`）、`--strip-metadata`（裁减发布元数据）和 `--ai-notice [publisher]`（写入 AI 使用声明，可指定权利人）。编译失败时返回非零退出码，并输出诊断代码；可获取源代码位置时，也会一并报告。
 
 ## 语言支持边界
 

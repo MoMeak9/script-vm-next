@@ -255,8 +255,9 @@ try {
   const typedAssertions = `
     const runtime: root.RuntimeMode = 'auto';
     const fullRuntime: core.RuntimeMode = 'full';
-    const options: CompileOptions = { format: 'iife', runtime };
-    const sourceOptions: CompileSourceOptions = { format: 'iife', filename: 'consumer.js', runtime: fullRuntime };
+    const aiNotice: core.AiNoticeOptions = { publisher: 'Example' };
+    const options: CompileOptions = { format: 'iife', runtime, stripMetadata: true, aiNotice };
+    const sourceOptions: CompileSourceOptions = { format: 'iife', filename: 'consumer.js', runtime: fullRuntime, aiNotice: true };
     const fileResult: CompiledOutput = root.compile('input.js', null, options);
     const sourceResult: CompiledOutput = core.compileSource('1 + 2', sourceOptions);
     const code: string = root.transform('input.js', options);
@@ -305,7 +306,8 @@ try {
   const cliVersion = await run(cli, ['--version'])
   assert.equal(cliVersion.stdout.trim(), manifest.version)
   await writeFile(path.join(consumer, 'cli-input.js'), 'console.log("package-cli-ok");')
-  await run(cli, ['cli-input.js', '--output', 'cli-output.cjs', '--format', 'iife'])
+  await run(cli, ['cli-input.js', '--output', 'cli-output.cjs', '--format', 'iife', '--strip-metadata', '--ai-notice'])
+  assert.match(await readFile(path.join(consumer, 'cli-output.cjs'), 'utf8'), /^\/\*!\s+\* AI 使用声明/)
   const execution = await run(process.execPath, ['cli-output.cjs'])
   assert.equal(execution.stdout.trim(), 'package-cli-ok')
 

@@ -103,9 +103,9 @@ function dynamicImportFunction(artifact: ProgramArtifact): string {
   return `function(s) { switch (s) { ${cases.join(' ')} } return import(s); }`
 }
 
-export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode = 'auto'): string {
+export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode = 'auto', stripMetadata = false): string {
   const runtime = artifact.sharedRuntime ? sharedRuntimeBinding(artifact) : generateRuntimeSource(artifact, runtimeMode)
-  const metadata = serializeArtifact(artifact)
+  const metadata = serializeArtifact(artifact, stripMetadata)
   // The private bridge exists only in this VM's global lookup. A Proxy keeps
   // ordinary global reads/writes on the host, without publishing the bridge or
   // allowing two separately compiled modules to overwrite each other's hook.

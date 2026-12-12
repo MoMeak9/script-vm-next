@@ -19,6 +19,8 @@ interface CliOptions {
   debug?: boolean
   runtime?: string
   sourcemap?: boolean
+  stripMetadata?: boolean
+  aiNotice?: boolean | string
 }
 
 function runCompile(input: string, options: CliOptions) {
@@ -32,6 +34,8 @@ function runCompile(input: string, options: CliOptions) {
       debug: Boolean(options.debug),
       runtime: options.runtime as RuntimeMode,
       sourcemap: Boolean(options.sourcemap),
+      stripMetadata: options.stripMetadata,
+      aiNotice: typeof options.aiNotice === 'string' ? { publisher: options.aiNotice } : options.aiNotice,
     })
   } catch (error) {
     if (error instanceof CompileError) {
@@ -56,6 +60,8 @@ const registerCommand = (command: Command) =>
     .option('--debug', 'Emit debug information')
     .option('--runtime <mode>', 'Interpreter assembly (auto|full)', 'auto')
     .option('--sourcemap', 'Write a source map v3 beside the output (<output>.map)')
+    .option('--strip-metadata', 'Omit unused metadata and local names (incompatible with --debug and --sourcemap)')
+    .option('--ai-notice [publisher]', 'Prepend an AI-usage declaration banner (optional rights-holder name)')
     .action(runCompile)
 
 registerCommand(program)

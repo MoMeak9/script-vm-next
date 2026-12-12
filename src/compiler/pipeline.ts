@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { bundle, detectModuleFormat, hasCJSSyntax, hasModuleSyntax } from './bundler'
+import { outputOptions } from './ai-notice'
 import { compileProgram, resolveRuntimeMode } from './core-pipeline'
 import { resolutionManifests } from './module-resolution'
 import { CompileError, compileStep } from './diagnostics'
@@ -34,6 +35,7 @@ export default function compile(
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new CompileError('Options must be an object.', { code: 'INVALID_OPTION', stage: 'input' })
   }
+  const release = outputOptions(options)
   const runtime = resolveRuntimeMode(options.runtime, sourceFile)
   if (options.obfuscate) {
     throw new CompileError('obfuscate is reserved and is not implemented.', {
@@ -55,6 +57,7 @@ export default function compile(
   let hostExports: ProgramArtifact['hostExports']
   const shouldBundle = options.bundle !== false
   let inputMap: BundleResult['map']
+  let licenses: string[] | undefined
 
   if (shouldBundle && (
     format === 'esm' && hasModuleSyntax(sourceCode) ||
@@ -75,11 +78,13 @@ export default function compile(
     hostExports = bundled.hostExports
     for (const input of bundled.inputs) watchFiles.add(input)
     inputMap = bundled.map
+    licenses = bundled.licenses
   }
 
   const output = compileProgram(codeToCompile, {
     filename: sourceFile, format, debug: options.debug, runtime,
-    exportNames, exportsIdentifier, notifyIdentifier, hostImports, hostExports,
+    exportNames, exportsIdentifier, notifyIdentifier, hostImports, hostExports, licenses,
+    ...release,
     // Without bundling, positions refer to the entry file itself.
     sourceMap: options.sourcemap ? { inputMap, sourceText: sourceCode, sourceName: path.resolve(sourceFile) } : undefined,
   })
@@ -89,6 +94,11 @@ export default function compile(
   const target = typeof outputFile === 'string' ? outputFile
     : outputFile === undefined ? defaultOutputPath(sourceFile, format) : null
   if (target !== null) {
+    if (release.stripMetadata && fs.existsSync(`${target}.map`)) {
+      throw new CompileError('A source map already exists beside this output. Use a clean release directory.', {
+        code: 'IO_ERROR', stage: 'write', filename: `${target}.map`,
+      })
+    }
     if (output.map) {
       // Written maps use sources relative to the map, beside the output.
       const directory = path.dirname(path.resolve(target))

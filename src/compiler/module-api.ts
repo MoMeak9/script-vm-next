@@ -1,9 +1,10 @@
 import { bundleModuleSource } from './bundler'
+import { outputOptions } from './ai-notice'
 import { compileProgram, resolveRuntimeMode } from './core-pipeline'
 import { CompileError, compileStep } from './diagnostics'
-import type { CompiledOutput, RuntimeMode } from './types'
+import type { CompiledOutput, OutputOptions, RuntimeMode } from './types'
 
-export interface CompileModuleOptions {
+export interface CompileModuleOptions extends OutputOptions {
   /** Module identity for diagnostics; it is never read and need not exist. */
   filename?: string
   /** Assemble only required runtime capabilities by default. */
@@ -62,6 +63,8 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
   const linked = compileStep('bundle', filename, () => bundleModuleSource(source, filename, Boolean(options.sourcemap)))
   return compileProgram(linked.code, {
     filename, format: 'esm', debug: options.debug, runtime,
+    ...outputOptions(options),
+    licenses: linked.licenses,
     exportNames: linked.entryExports,
     exportsIdentifier: linked.exportsIdentifier,
     notifyIdentifier: linked.notifyIdentifier,

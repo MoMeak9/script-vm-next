@@ -1,19 +1,23 @@
 import traverseModule from '@babel/traverse'
 import type * as t from '@babel/types'
+import { outputOptions } from './compiler/ai-notice'
 import { compileProgram, resolveRuntimeMode } from './compiler/core-pipeline'
 import { CompileError, compileStep } from './compiler/diagnostics'
 import { parseSource } from './compiler/frontend'
-import type { CompiledOutput, RuntimeMode } from './compiler/types'
+import type { CompiledOutput, OutputOptions, RuntimeMode } from './compiler/types'
 
 export { CompileError } from './compiler/diagnostics'
 export type { CompileErrorCode, CompileErrorDetails, CompileStage } from './compiler/diagnostics'
-export type { CompiledOutput, ProgramArtifact, FunctionMeta, ModuleFormat, RuntimeMode, RuntimeRequirements } from './compiler/types'
+export type {
+  CompiledOutput, ProgramArtifact, FunctionMeta, ModuleFormat, RuntimeMode, RuntimeRequirements,
+  AiNoticeOption, AiNoticeOptions,
+} from './compiler/types'
 
 const traverse: typeof traverseModule = typeof traverseModule === 'function'
   ? traverseModule
   : (traverseModule as unknown as { default: typeof traverseModule }).default
 
-export interface CompileSourceOptions {
+export interface CompileSourceOptions extends OutputOptions {
   /** Label used in diagnostics. No file is read or written. */
   filename?: string
   debug?: boolean
@@ -104,6 +108,7 @@ export function compileSource(source: string, options: CompileSourceOptions = {}
   }
   return compileProgram(script, {
     filename, format: 'iife', debug: options.debug, runtime,
+    ...outputOptions(options),
     sourceMap: options.sourcemap ? { sourceText: source } : undefined,
   })
 }

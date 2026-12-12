@@ -15,13 +15,33 @@ function serializeConstant(value: unknown): string {
   throw new TypeError(`Unsupported constant pool value: ${typeof value}`)
 }
 
+/** Only the interpreter consumes this projection. Keep the full artifact for
+ * validation, module wrapping and callers inspecting the compiler result. */
+function runtimeMetadata({ bytecode, functions, entryFunctionId }: ProgramArtifact) {
+  return {
+    bytecode,
+    functions: functions.map(({ id: _id, params: _params, slotNames, ...fn }) => ({
+      ...fn,
+      // createEnv initializes these slots before any instruction runs. Other
+      // names can appear in TDZ or const errors. Keep the slot indices stable
+      // and the separate Function.name intact, even for hoisted declarations.
+      slotNames: slotNames.map((name, i) => {
+        const kind = fn.slotKinds[i]
+        return kind === 'var' || kind === 'param' || kind === 'function' ? '' : name
+      }),
+    })),
+    entryFunctionId,
+  }
+}
+
 /** JSON cannot preserve non-finite numbers, negative zero or undefined.
  * Emit only primitive literals/constant expressions in the generated program;
  * keep structural metadata in JSON and never interpret string constants as code.
  */
-export function serializeArtifact(artifact: ProgramArtifact): string {
+export function serializeArtifact(artifact: ProgramArtifact, stripMetadata = false): string {
   // The manifest is a compiler/reporting artifact. The selected interpreter does
   // not need to carry its own capability list into every generated program.
   const { constantPool, runtimeRequirements: _requirements, sourcePositions: _positions, sharedRuntime: _shared, hostModule: _host, ...metadata } = artifact
-  return `${JSON.stringify(metadata).slice(0, -1)},"constantPool":[${constantPool.map(serializeConstant).join(',')}]}`
+  const serialized = JSON.stringify(stripMetadata ? runtimeMetadata(artifact) : metadata)
+  return `${serialized.slice(0, -1)},"constantPool":[${constantPool.map(serializeConstant).join(',')}]}`
 }
