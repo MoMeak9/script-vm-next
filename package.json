@@ -28,7 +28,8 @@
     "prepublishOnly": "pnpm release:check",
     "test:test262": "node --test scripts/test262.test.mjs && node scripts/test262/run.mjs",
     "test:test262:audit": "node scripts/test262/audit.mjs",
-    "test:test262:modules": "node scripts/test262/module-audit.mjs"
+    "test:test262:modules": "node scripts/test262/module-gate.mjs",
+    "test:test262:modules:audit": "node scripts/test262/module-audit.mjs"
   },
   "files": [
     "dist",
