@@ -46,7 +46,7 @@ The playground is deployed through GitHub Actions to GitHub Pages. The project u
   `authority-id: method.releasing`
 - [集成与外部反馈 / Integrations and feedback](integrations.md) — 简体中文 — 可复现案例、证据范围、Beta 反馈与案例收录规则\
   `authority-id: reference.integrations`
-- [构建工具插件规划 / Build-tool plugin roadmap](build-tool-plugins.md) — 简体中文 — Vite/webpack/Rollup/esbuild/Rspack/Babel 插件的集成模型、前置缺口与分阶段路线图;已交付 Vite 入口模式,其余为计划状态\
+- [构建工具插件集成 / Build-tool plugin integration](build-tool-plugins.md) — 简体中文 — 五个打包器的入口与逐模块模式、Vite 热更新、Babel 7 插件及各阶段验收方法\
   `authority-id: method.build-tool-plugins`
 
 ## Architecture tutorials / 架构教程

@@ -57,8 +57,8 @@ and subprocess free.
 
 The file API result lists `watchFiles`: the entry, every inlined module, each
 native `file:` dependency whose module type was read, and the `package.json`
-files that decided package scope or package resolution. The
-[build-tool plugins](../README.md#build-tool-plugins-protected-entries) registers them with
+files that decided package scope or package resolution. In
+[entry mode](../README.md#entry-mode), the build-tool plugins register them with
 the host watcher. The resolver runs in a subprocess, so paths whose absence
 affected resolution (such as a nearer `node_modules` package created later) are
 not observed or listed.
@@ -73,10 +73,16 @@ not observed or listed.
   builtins, or dependencies explicitly marked `external` remain rejected; their
   export sets cannot be obtained by executing dependencies during compilation.
   Named re-exports and namespace imports are available for host dependencies.
-- Host dependencies use canonical absolute file URLs (builtins use `node:`).
+- By default the file API uses canonical absolute file URLs for host dependencies
+  (builtins use `node:`).
   This preserves nested package versions and source-relative resolution. They
   must remain at those paths when the result runs; recompile after relocating
   that dependency installation. Inlined ESM has no such path requirement.
+- With `preserveExternals: true`, exact matches in `external` pass through as
+  written, so the host resolves them. Entry-mode plugins enable this option.
+  For example, marking `shared-state` external in both the plugin and the
+  bundler lets relocated output use the destination's installed package.
+  [Per-module mode](../README.md#per-module-mode) leaves all imports to the host.
 - Native external modules execute before the generated VM module. The compiler
   checks source dependency order and rejects a host dependency first encountered
   after an inlined module would already have evaluated, rather than silently

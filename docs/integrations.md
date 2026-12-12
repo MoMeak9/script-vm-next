@@ -14,7 +14,9 @@ authority-id: reference.integrations
 | --- | --- | --- |
 | Node.js 订单计价模块接入 | [独立消费者案例](../examples/order-pricing/README.md)：安装 tarball，编译 ESM，CLI 打包本地模块，对比原生执行及固定预期 | 仓库维护的业务场景参考，覆盖 auto/full；不是外部生产案例 |
 | 浏览器本地编译与运行 | [Playground](playground.md)、[应用源码](../demo/src/)、[浏览器测试](../demo/e2e/) | 项目自身集成 `core` API 的实际应用；覆盖交互、诊断、停止与部分隔离边界 |
-| 构建工具中保护选定入口 | [插件实现](../src/plugin/)、[Vite 构建回归](../src/__tests__/vite-plugin.test.ts)、[五宿主验收脚本](../scripts/test-plugins.mjs) | Vite、Rollup、webpack、Rspack、esbuild 各自从 tarball 安装后开/关插件构建同一业务 fixture，对比导出与副作用，验证 external 单例、产物搬迁和 watch 重建；仅入口模式，见[构建工具插件规划](build-tool-plugins.md)；不是外部生产案例 |
+| 保护磁盘入口 | [五个打包器的配置和断言](../scripts/plugin-hosts/run.mjs)、[Vite 构建回归](../src/__tests__/vite-plugin.test.ts) | Vite、Rollup、webpack、Rspack 和 esbuild 从 tarball 安装后构建同一计价案例，对比导出与副作用，验证外部依赖单例和产物搬迁。Vite 和 esbuild 另测 watch 重建 |
+| 逐模块虚拟化与热更新 | [五个打包器的验收脚本](../scripts/test-plugins.mjs)、[Vite HMR 测试](../demo/e2e/plugin-hmr.spec.ts) | 同一案例中两个受保护模块共享一份解释器。Vite 开发服务器另测普通父模块接受更新、受保护模块自行接受更新，以及未改模块的复用 |
+| Babel 7 转换 | [Babel 插件测试](../src/__tests__/babel-plugin.test.ts)、[插件集成指南](build-tool-plugins.md) | 验证前置转换、执行结果、共享运行时和上游 source map 衔接 |
 | npm 包在独立项目中的使用 | [安装包验收脚本](../scripts/test-package.mjs) | tarball 安装、ESM/CJS、类型声明及 CLI 验收；不等同于 npm 已发布 |
 
 ## 推进顺序

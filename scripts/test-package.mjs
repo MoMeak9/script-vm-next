@@ -218,9 +218,13 @@ try {
     for (const api of [await import('@momeak/script-vm-next/babel'), require('@momeak/script-vm-next/babel')]) {
       assert.equal(typeof api.default, 'function', 'babel default export');
       const output = transformSync('export default 6 * 7;', {
-        filename: 'mod.mjs', sourceType: 'module', configFile: false, babelrc: false, plugins: [api.default],
+        filename: 'mod.mjs', sourceType: 'module', configFile: false, babelrc: false, sourceMaps: true, plugins: [api.default],
       });
       assert.ok(output.code.includes('__scriptvmRun'), 'babel plugin virtualizes');
+      assert.deepEqual(output.map.sources, ['mod.mjs']);
+      const bytecodeLine = output.code.split('\\n').findIndex(line => line.includes('"bytecode":'));
+      assert.ok(bytecodeLine >= 0);
+      assert.equal(output.map.mappings.split(';').findIndex(Boolean), bytecodeLine, 'Babel maps the bytecode line');
     }
   `)
   await run(process.execPath, ['babel-plugin.mjs'])
