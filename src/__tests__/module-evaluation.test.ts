@@ -24,14 +24,17 @@ function run(dir: string) {
   return execFileSync(process.execPath, [join(dir, 'main.mjs')], { encoding: 'utf8', timeout: 10_000 }).trim()
 }
 
-function compare(files: Record<string, string>, virtual: string[], shared: boolean) {
+function compare(
+  files: Record<string, string>, virtual: string[], shared: boolean,
+  options: Parameters<typeof compileModule>[1] = {},
+) {
   const dir = fixture(files)
   const expected = run(dir)
   if (shared) writeFileSync(join(dir, 'runtime.mjs'), createSharedRuntime().code)
   for (const name of virtual) {
     const filename = join(dir, name)
     const runtime = shared ? { sharedRuntime: 'import' as const, runtimeImport: './runtime.mjs' } : {}
-    writeFileSync(filename, compileModule(files[name], { filename, ...runtime }).code)
+    writeFileSync(filename, compileModule(files[name], { filename, ...runtime, ...options }).code)
   }
   expect(run(dir)).toBe(expected)
   return expected
@@ -191,7 +194,7 @@ describe('dynamic imports in generated modules', () => {
     const expected = run(dir)
     expect(expected).toBe('[42,["options","string","after","bad"]]')
     const entry = join(dir, 'entry.mjs')
-    const output = compile(entry, null, { stripMetadata: true })
+    const output = compile(entry, null, { stripMetadata: true, target: 'es2025' })
     writeFileSync(entry, output.code)
     expect(run(dir)).toBe(expected)
   })
@@ -233,10 +236,10 @@ describe('dynamic imports in generated modules', () => {
       `,
       'data.json': '{"x":42}',
     }
-    const expected = compare(sources, ['entry.mjs'], false)
-    compare(sources, ['entry.mjs'], true)
+    const expected = compare(sources, ['entry.mjs'], false, { target: 'es2025' })
+    compare(sources, ['entry.mjs'], true, { target: 'es2025' })
     const dir = fixture(sources)
-    const code = compile(join(dir, 'entry.mjs'), null).code
+    const code = compile(join(dir, 'entry.mjs'), null, { target: 'es2025' }).code
     expect(run(fixture({ ...sources, 'entry.mjs': code }))).toBe(expected)
   })
 })

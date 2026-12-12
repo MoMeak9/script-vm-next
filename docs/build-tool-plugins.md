@@ -56,11 +56,13 @@ const options = { entries: ['src/protected.mjs'], external: ['shared-state'] }
 const options = { mode: 'per-module', include: ['src/protected.mjs', 'src/pricing.mjs'] }
 ```
 
+`target`（默认 `es2022`）同时作用于入口模式编译的每个模块、逐模块模式编译的模块，以及自动生成的共享解释器。它声明生成文件允许要求的最旧 ECMAScript 版本；低于生成语法实际所需版本时，构建直接失败并列出超出的语法。它不会转译业务源码，也不改变支持的语言特性。逐模块模式的缓存键包含编译选项，因此修改 `target` 会使受影响的模块和共享运行时缓存失效。详见[部署目标](../README.zh-CN.md#部署目标)和[兼容性矩阵](compatibility.md#deployment-target)。
+
 [可执行的宿主配置](../scripts/plugin-hosts/run.mjs)演示了两种模式，包括 webpack 和 Rspack 的 ESM 输出、各宿主的外部依赖配置以及 esbuild 的 `context().watch()`。入口模式下，请将宿主依赖的导入放在内联依赖之前，以免改变副作用顺序。详细限制见[静态模块链接](static-module-linking.md)。
 
 ## Babel 7
 
-使用 [Babel 插件](../src/plugin/babel.ts)时，在 Babel 配置中用 `overrides` 限定目标。它在 `Program` 退出时读取本轮 AST，保留此前已经生效的转换。传入 `runtimeImport` 可复用 `createSharedRuntime()` 生成的模块。省略时各模块自行内嵌解释器。
+使用 [Babel 插件](../src/plugin/babel.ts)时，在 Babel 配置中用 `overrides` 限定目标。它在 `Program` 退出时读取本轮 AST，保留此前已经生效的转换。传入 `runtimeImport` 可复用 `createSharedRuntime()` 生成的模块。省略时各模块自行内嵌解释器。`target` 选项与其它入口使用同一套版本校验。
 
 ```js
 // babel.config.cjs

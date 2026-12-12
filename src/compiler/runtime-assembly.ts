@@ -17,7 +17,7 @@ const generate: typeof generateModule = typeof generateModule === 'function'
 // compilation instead of accidentally becoming a lookup on the execution host.
 const HOST_BINDINGS = new Set([
   'Array', 'Error', 'EvalError', 'Function', 'Object', 'Proxy', 'ReferenceError', 'Reflect',
-  'Symbol', 'SyntaxError', 'TypeError', 'WeakMap', 'WeakSet', 'arguments', 'eval', 'undefined',
+  'String', 'Symbol', 'SyntaxError', 'TypeError', 'WeakMap', 'WeakSet', 'arguments', 'eval', 'undefined',
 ])
 const EXECUTORS = new Map([
   ['executeSync', 'sync'], ['executeAsync', 'async'],
@@ -136,6 +136,10 @@ function specializeDispatch(ast: t.File, requirements: RuntimeRequirements): voi
           && t.isBinaryExpression(path.node.test)
           && memberName(path.node.test.left, 'meta') === 'argumentsSlot') {
           path.remove()
+        }
+        if (name === 'executeEntryFunction' && memberName(path.node.test, 'entryMeta') === 'async' && !kinds.has('async')) {
+          if (!path.node.alternate) fail('entry async branch has no fallback')
+          path.replaceWith(path.node.alternate)
         }
       },
     },

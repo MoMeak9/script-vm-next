@@ -37,6 +37,8 @@ interface BabelPlugin {
 export interface ScriptVmBabelOptions {
   /** Runtime assembly mode for the embedded interpreter. Defaults to `auto`. */
   runtime?: CompileModuleOptions['runtime']
+  /** Deployment syntax baseline for the wrapper and interpreter. Defaults to `es2022`. */
+  target?: CompileModuleOptions['target']
   /** Keep debug instruction listings in the artifact. */
   debug?: boolean
   /**
@@ -98,6 +100,7 @@ export default function scriptVmNextBabel(babel: BabelCore): BabelPlugin {
           const output = compileModule(printed.code, {
             filename: this.file.opts.filename ?? 'module.mjs',
             runtime: options.runtime,
+            target: options.target,
             debug: options.debug,
             sourcemap,
             ...(options.runtimeImport ? { sharedRuntime: 'import' as const, runtimeImport: options.runtimeImport } : {}),

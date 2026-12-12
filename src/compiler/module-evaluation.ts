@@ -77,5 +77,5 @@ export function stageModuleEvaluation(
   if (lexicalExports.flat().length + varExports.length + functionExports.length !== [...localExports.values()].flat().length) {
     throw new Error('Cannot preserve the initialization order of the module exports')
   }
-  return { functionExports, varExports, lexicalExports, linkedFunctions }
+  return { functionExports, varExports, lexicalExports, linkedFunctions, awaitable: linked.asyncModule }
 }

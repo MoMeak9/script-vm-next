@@ -1,13 +1,16 @@
 import { CompileError } from './diagnostics'
 import { assembleRuntimeSource } from './runtime-assembly'
 import { generateRuntimeSource } from './runtime-gen'
-import type { RuntimeMode, RuntimeRequirements } from './types'
+import { assertRuntimeTarget, resolveTarget } from './target'
+import type { EcmaTarget, RuntimeMode, RuntimeRequirements } from './types'
 
 export interface SharedRuntimeOptions {
   /** `full` (default) keeps every capability; `auto` assembles the union of `requirements`. */
   runtime?: RuntimeMode
   /** `artifact.runtimeRequirements` of every module that imports this runtime. */
   requirements?: RuntimeRequirements[]
+  /** Deployment syntax baseline for the interpreter itself (default es2022). */
+  target?: EcmaTarget
 }
 
 export interface SharedRuntime {
@@ -54,12 +57,14 @@ export function createSharedRuntime(options: SharedRuntimeOptions = {}): SharedR
   if (runtime !== 'full' && runtime !== 'auto') {
     throw new CompileError('runtime must be auto or full.', { code: 'INVALID_OPTION', stage: 'input' })
   }
+  const target = resolveTarget(options.target)
   if (runtime === 'auto' && !options.requirements?.length) {
     throw new CompileError('An auto shared runtime needs the requirements of every module that uses it.', {
       code: 'INVALID_OPTION', stage: 'input',
     })
   }
   const requirements = runtime === 'auto' ? mergeRuntimeRequirements(options.requirements!) : null
+  assertRuntimeTarget(requirements, target)
   const full = generateRuntimeSource(undefined, 'full')
   const source = requirements ? assembleRuntimeSource(full, requirements) : full
   const code = [

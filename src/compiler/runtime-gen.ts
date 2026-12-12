@@ -1788,7 +1788,30 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     return result.value
   }
 
-  return executeSync(metadata.entryFunctionId, null, metadata.functions[metadata.entryFunctionId].module ? undefined : globalObject, [])
+  function executeEntryFunction() {
+    var entryMeta = metadata.functions[metadata.entryFunctionId]
+    var entryThis = entryMeta.module ? undefined : globalObject
+    if (entryMeta.async) {
+      if (entryMeta.generator) throw new Error('The module entry cannot be a generator')
+      // Top-level await makes the whole module evaluation asynchronous. This
+      // is the only promise boundary, matching the wrapper used for closures.
+      return (async function() {
+        var task = syncFrame(executeAsync(metadata.entryFunctionId, null, entryThis, []))
+        var step = task.next()
+        while (!step.done) {
+          var value
+          try { value = await step.value }
+          catch (error) { step = task.throw(error); continue }
+          step = task.next(value)
+        }
+        return step.value
+      })()
+    } else {
+      return executeSync(metadata.entryFunctionId, null, entryThis, [])
+    }
+  }
+
+  return executeEntryFunction()
 }
 `
 }

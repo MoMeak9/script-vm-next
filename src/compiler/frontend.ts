@@ -1056,6 +1056,31 @@ function isStrictCode(path: NodePath): boolean {
   return false
 }
 
+/** The nearest non-arrow function owns `arguments`; arrows read it lexically.
+ * Arrow normalization runs before `with` desugaring, so its function
+ * expressions carry `scriptVmArrow` and must be traversed like arrows.
+ * A computed method key evaluates in the enclosing scope, so the method that
+ * carries it does not own an `arguments` reference inside the key. */
+function nearestNonArrowFunction(path: NodePath): NodePath<t.Function> | null {
+  let current: NodePath = path
+  while (current.parentPath) {
+    const parent = current.parentPath
+    if (parent.isFunction()) {
+      const arrow = parent.isArrowFunctionExpression() || parent.node.extra?.scriptVmArrow
+      if (!arrow && current.key !== 'key') return parent as NodePath<t.Function>
+    }
+    current = parent
+  }
+  return null
+}
+
+/** Whether `arguments` at `path` resolves to a function declared inside the
+ * `with` body. Only then is the with object unable to shadow it. */
+function argumentsResolveInside(path: NodePath, body: NodePath): boolean {
+  const owner = nearestNonArrowFunction(path)
+  return Boolean(owner && owner.isDescendant(body))
+}
+
 /** Before other passes rewrite calls (spread arguments, optional calls), turn
  * each call whose identifier callee may resolve through an enclosing `with`
  * into an invocation of a callee record, so the with object can be supplied as
@@ -1070,7 +1095,9 @@ function markWithCallees(file: t.File) {
     return false
   }
   const candidate = (path: NodePath, callee: t.Node): callee is t.Identifier => {
-    if (!t.isIdentifier(callee) || callee.name.startsWith('@') || !callee.loc || callee.name === 'arguments') return false
+    if (!t.isIdentifier(callee) || callee.name.startsWith('@') || !callee.loc) return false
+    const withPath = path.findParent(parent => parent.isWithStatement()) as NodePath<t.WithStatement> | null
+    if (callee.name === 'arguments' && withPath && argumentsResolveInside(path, withPath.get('body'))) return false
     return insideInnermostWith(path, path.scope.getBinding(callee.name)?.scope) === false
   }
   const record = (callee: t.Identifier) => iteratorIntrinsic('WithCalleeOf', [callee])
@@ -1136,7 +1163,10 @@ function desugarWithStatements(file: t.File, nextId: () => string, sourceName: (
           // no source location and never resolve through the with object.
           if (node.name.startsWith('@') || node.extra?.vmIntrinsicArguments || !node.loc) return
           const name = (node.extra?.vmSourceName as string | undefined) ?? sourceName(node.name)
-          if (name === undefined || name === 'arguments') return
+          if (name === undefined) return
+          // A nested ordinary function owns its own `arguments`; an arrow or
+          // the enclosing function still resolves through the with object.
+          if (name === 'arguments' && argumentsResolveInside(identifierPath, body)) return
           const binding = identifierPath.scope.getBinding(node.name)
           if (binding && insideBody(binding.scope)) return
           references.push(identifierPath)
@@ -1149,15 +1179,26 @@ function desugarWithStatements(file: t.File, nextId: () => string, sourceName: (
         const name = t.stringLiteral(((node.extra?.vmSourceName as string | undefined) ?? sourceName(node.name))!)
         const strict = t.booleanLiteral(isStrictCode(identifierPath))
         const self = () => t.cloneNode(node)
-        const read = () => t.functionExpression(null, [], t.blockStatement([t.returnStatement(self())]))
+        // `arguments` resolves lexically: mark the generated callback the same
+        // way normalized arrows are marked so it creates no arguments binding.
+        // Its own function expression would otherwise shadow the outer value.
+        const isArguments = name.value === 'arguments'
+        const fallback = (params: t.Identifier[], body: t.BlockStatement) => {
+          const fn = t.functionExpression(null, params, body)
+          if (isArguments) fn.extra = { ...fn.extra, scriptVmArrow: true }
+          return fn
+        }
+        const read = () => fallback([], t.blockStatement([t.returnStatement(self())]))
         const write = () => {
           const value = t.identifier(nextId())
-          return t.functionExpression(null, [value], t.blockStatement([t.expressionStatement(t.assignmentExpression('=', self(), t.cloneNode(value)))]))
+          return fallback([value], t.blockStatement([t.expressionStatement(t.assignmentExpression('=', self(), t.cloneNode(value)))]))
         }
+        const staticExpression = (expression: t.Expression) =>
+          fallback([], t.blockStatement([t.returnStatement(expression)]))
         // A callee record keeps the receiver of whichever environment resolves
         // the name, including an enclosing with statement's object.
         const calleeRecord = () => iteratorIntrinsic('WithCallee', [t.cloneNode(object), name, strict,
-          t.functionExpression(null, [], t.blockStatement([t.returnStatement(iteratorIntrinsic('WithCalleeOf', [self()]))]))])
+          staticExpression(iteratorIntrinsic('WithCalleeOf', [self()]))])
         const parent = parentPath!.node
         if (t.isAssignmentExpression(parent) && parent.left === node) {
           const call = (intrinsic: string, args: t.Expression[]) => iteratorIntrinsic(intrinsic, args)
@@ -1182,10 +1223,10 @@ function desugarWithStatements(file: t.File, nextId: () => string, sourceName: (
           parentPath!.replaceWith(iteratorIntrinsic('WithInvoke', [calleeRecord(), ...(parent.arguments as t.Expression[])]))
         } else if (t.isUnaryExpression(parent, { operator: 'typeof' })) {
           parentPath!.replaceWith(iteratorIntrinsic('WithTypeof', [t.cloneNode(object), name, strict,
-            t.functionExpression(null, [], t.blockStatement([t.returnStatement(t.unaryExpression('typeof', self()))]))]))
+            staticExpression(t.unaryExpression('typeof', self()))]))
         } else if (t.isUnaryExpression(parent, { operator: 'delete' })) {
           parentPath!.replaceWith(iteratorIntrinsic('WithDelete', [t.cloneNode(object), name,
-            t.functionExpression(null, [], t.blockStatement([t.returnStatement(t.unaryExpression('delete', self()))]))]))
+            staticExpression(t.unaryExpression('delete', self()))]))
         } else {
           identifierPath.replaceWith(iteratorIntrinsic('WithGet', [t.cloneNode(object), name, strict, read()]))
         }
@@ -1584,6 +1625,93 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
   desugarWithStatements(file, nextId, name => sourceNames.get(name) ?? (userNames.has(name) ? name : undefined))
   validateNormalizedSyntax(file, filename)
   return file
+}
+
+/** Whether a position evaluates inside a function body. Babel's
+ * `getFunctionParent()` also reports the method that owns a computed key, but a
+ * computed key runs in the enclosing scope, so it is not a function boundary. */
+export function isInsideFunctionBody(path: NodePath): boolean {
+  let current: NodePath = path
+  while (current.parentPath) {
+    const parent = current.parentPath
+    if (parent.isFunction() && current.key !== 'key') return true
+    current = parent
+  }
+  return false
+}
+
+/** One-based location of the first module-level await, including for-await. */
+export function findTopLevelAwait(file: t.File): { line: number; column: number } | undefined {
+  let found: { line: number; column: number } | undefined
+  const record = (node: t.Node) => {
+    if (found) return
+    const start = node.loc?.start
+    found = { line: start?.line ?? 1, column: (start?.column ?? 0) + 1 }
+  }
+  traverse(file, {
+    AwaitExpression(path) {
+      if (isInsideFunctionBody(path)) return
+      record(path.node)
+      path.stop()
+    },
+    ForOfStatement(path) {
+      if (!path.node.await || isInsideFunctionBody(path)) return
+      record(path.node)
+      path.stop()
+    },
+  })
+  return found
+}
+
+/** One-based location of the first `import.meta` use. */
+export function findImportMeta(file: t.File): { line: number; column: number } | undefined {
+  let found: { line: number; column: number } | undefined
+  t.traverseFast(file, node => {
+    if (found || !t.isMetaProperty(node) || node.meta.name !== 'import') return
+    const start = node.loc?.start
+    found = { line: start?.line ?? 1, column: (start?.column ?? 0) + 1 }
+  })
+  return found
+}
+
+/**
+ * A module instance factory is parsed as an async generator so top-level await
+ * and for-await are legal while normalization rewrites them. Turn it back into
+ * a sync generator whose awaits yield a marker the host wrapper settles; the
+ * sync steps keep lexical export publication in lockstep with evaluation.
+ */
+export function liftModuleInstanceAwait(file: t.File, instanceIdentifier: string, bridgeIdentifier: string): void {
+  let factory: NodePath<t.FunctionExpression> | undefined
+  traverse(file, {
+    VariableDeclarator(path) {
+      if (!t.isIdentifier(path.node.id, { name: instanceIdentifier })) return
+      const init = path.get('init')
+      if (!init.isCallExpression()) return
+      const callee = init.get('callee')
+      if (!callee.isFunctionExpression()) return
+      factory = callee
+      path.stop()
+    },
+  })
+  if (!factory) throw new Error('Missing module factory for top-level await')
+  if (!factory.node.generator) throw new Error('Module factory is not a generator')
+  if (!factory.node.async) return
+  factory.traverse({
+    // Nested function bodies are separate await boundaries, but a computed
+    // key evaluates in the factory and must still be lifted.
+    Function(inner) {
+      for (const param of inner.get('params')) (param as NodePath).skip()
+      inner.get('body').skip()
+    },
+    AwaitExpression(path) {
+      path.replaceWith(t.yieldExpression(t.callExpression(
+        t.memberExpression(t.identifier(bridgeIdentifier), t.identifier('await')),
+        [path.node.argument],
+      )))
+      path.skip()
+    },
+  })
+  factory.node.async = false
 }
 
 /** Check original inputs before bundling or a loop/pattern rewrite moves the

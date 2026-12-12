@@ -84,9 +84,27 @@ preserved external specifiers retain their host resolution contract.
 ## Explicit boundaries
 
 - The standalone browser source API does not provide a module loader.
-- Static imports of JSON, native addons, WebAssembly, import attributes, non-file URL loaders, and
-  query/fragment module identities receive compilation diagnostics rather than
-  being parsed as ordinary JavaScript or merged into another module identity.
+- Static JSON imports are bundled when the import edge carries
+  `{ type: 'json' }`. The file is parsed at compile time and becomes a module
+  with one default export; an own `__proto__` key stays an own data property.
+  JSON imports without the attribute, a JSON attribute on a non-JSON file, and
+  other attribute types are compilation diagnostics at the original import.
+  `compileModule` leaves the native import and restates the `with { … }`
+  attribute for the host loader, so its output requires `target: 'es2025'`;
+  the file API consumes the attribute while inlining the JSON.
+- Native addons, WebAssembly, non-file URL loaders, and query/fragment module
+  identities receive compilation diagnostics rather than being parsed as
+  ordinary JavaScript or merged into another module identity.
+- Module-level `await` and `for await...of` suspend evaluation at the host
+  wrapper. The file API awaits each asynchronous dependency in native order;
+  a cycle that contains module-level `await` is rejected because one synchronous
+  evaluation order cannot represent it. `compileModule` keeps native cycles:
+  its wrapper settles each awaited value and resumes the VM synchronously.
+- `import.meta` belongs to the module that runs. File API output uses the output
+  file's identity, so relative resources resolve beside the deployed output;
+  inlined dependencies, whose own URL no longer exists, are rejected with their
+  original position. `compileModule` uses the generated wrapper module's
+  identity. `import.meta.hot` remains visible as static host syntax.
 - `export *` requires analyzable inlined ESM source. Star exports from CommonJS,
   builtins, or dependencies explicitly marked `external` remain rejected; their
   export sets cannot be obtained by executing dependencies during compilation.

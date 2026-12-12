@@ -18,6 +18,7 @@ interface CliOptions {
   external?: string
   debug?: boolean
   runtime?: string
+  target?: string
   sourcemap?: boolean
   stripMetadata?: boolean
   aiNotice?: boolean | string
@@ -33,6 +34,7 @@ function runCompile(input: string, options: CliOptions) {
       external: options.external?.split(',').map(item => item.trim()).filter(Boolean),
       debug: Boolean(options.debug),
       runtime: options.runtime as RuntimeMode,
+      target: options.target,
       sourcemap: Boolean(options.sourcemap),
       stripMetadata: options.stripMetadata,
       aiNotice: typeof options.aiNotice === 'string' ? { publisher: options.aiNotice } : options.aiNotice,
@@ -59,6 +61,7 @@ const registerCommand = (command: Command) =>
     .option('--external <modules>', 'Comma-separated external module names')
     .option('--debug', 'Emit debug information')
     .option('--runtime <mode>', 'Interpreter assembly (auto|full)', 'auto')
+    .option('--target <edition>', 'Deployment syntax baseline, e.g. es2015 or es2022', 'es2022')
     .option('--sourcemap', 'Write a source map v3 beside the output (<output>.map)')
     .option('--strip-metadata', 'Omit unused metadata and local names (incompatible with --debug and --sourcemap)')
     .option('--ai-notice [publisher]', 'Prepend an AI-usage declaration banner (optional rights-holder name)')

@@ -5,7 +5,7 @@ import picomatch from 'picomatch'
 import { createUnplugin, type UnpluginOptions } from 'unplugin'
 // Only the public entry: the ESM plugin builds link it to the package's own
 // `index.mjs`, so one compiler instance serves the API and the plugin.
-import { compile, compileModule, createSharedRuntime, CompileError, VERSION, type CompiledOutput, type RuntimeMode } from '../index'
+import { compile, compileModule, createSharedRuntime, CompileError, VERSION, type CompiledOutput, type EcmaTarget, type RuntimeMode } from '../index'
 
 /** A glob relative to the host root, an absolute path glob, or a RegExp tested on the absolute path. */
 export type FilterPattern = string | RegExp | ReadonlyArray<string | RegExp>
@@ -27,6 +27,8 @@ export interface ScriptVmPluginOptions {
   exclude?: FilterPattern
   /** Runtime assembly mode passed to the compiler. Defaults to `auto`. */
   runtime?: RuntimeMode
+  /** Deployment syntax baseline passed to the compiler. Defaults to `es2022`. */
+  target?: EcmaTarget
   /**
    * `per-module` only: import one shared full interpreter from a virtual
    * module (default true) instead of embedding an assembled one per module.
@@ -145,6 +147,7 @@ export const unplugin = createUnplugin<ScriptVmPluginOptions, false>((rawOptions
   const compileOptions = {
     format: 'esm' as const,
     runtime: options.runtime,
+    target: options.target,
     external: options.external,
     preserveExternals: true,
     debug: options.debug,
@@ -246,6 +249,7 @@ function perModulePlugin(
   const shared = options.sharedRuntime !== false
   const moduleOptions = {
     runtime: options.runtime,
+    target: options.target,
     debug: options.debug,
     sourcemap: options.sourcemap !== false,
     ...(shared ? { sharedRuntime: 'import' as const, runtimeImport: RUNTIME_ID } : {}),
@@ -264,7 +268,7 @@ function perModulePlugin(
     },
     load(id) {
       if (id !== RESOLVED_RUNTIME_ID) return null
-      runtimeCode ??= createSharedRuntime({ runtime: 'full' }).code
+      runtimeCode ??= createSharedRuntime({ runtime: 'full', target: options.target }).code
       return { code: runtimeCode, map: { mappings: '' } }
     },
     transformInclude(id) {

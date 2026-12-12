@@ -2,22 +2,31 @@ import { JS_PREAMBLE } from './constants'
 import { generateRuntimeSource } from './runtime-gen'
 import { serializeArtifact } from './artifact-serialization'
 import { analyzeRuntimeRequirements } from './runtime-requirements'
-import type { ProgramArtifact, RuntimeMode } from './types'
+import { escapeLineSeparators, jsString } from './escape'
+import { exportNameSyntax } from './target'
+import type { ImportAttributes, ProgramArtifact, RuntimeMode } from './types'
 
-function wrapAsESM(invocation: string, exportNames: string[]): string {
+function attributeText(attributes?: ImportAttributes): string {
+  if (!attributes) return ''
+  const entries = Object.entries(attributes)
+  if (!entries.length) return ''
+  return ` with { ${entries.map(([key, value]) => `${jsString(key)}: ${jsString(value)}`).join(', ')} }`
+}
+
+function wrapAsESM(invocation: string, exportNames: string[], asyncEntry: boolean): string {
   const names = [...new Set(exportNames)]
   const lines = names.map((_, index) => `let __vm_export_${index};`)
   lines.push('var __vm_result;')
   lines.push('function __vm_sync(value) {')
   lines.push('  if (__vm_result) {')
   for (const [index, name] of names.entries()) {
-    lines.push(`    __vm_export_${index} = __vm_result[${JSON.stringify(name)}];`)
+    lines.push(`    __vm_export_${index} = __vm_result[${jsString(name)}];`)
   }
   lines.push('  }', '  return value;', '}')
-  lines.push(`__vm_result = ${invocation};`, '__vm_sync();')
+  lines.push(`__vm_result = ${asyncEntry ? 'await ' : ''}${invocation};`, '__vm_sync();')
   for (const [index, name] of names.entries()) {
     // String export names also cover reserved words and arbitrary aliases.
-    lines.push(`export { __vm_export_${index} as ${JSON.stringify(name)} };`)
+    lines.push(`export { __vm_export_${index} as ${exportNameSyntax(name)} };`)
   }
   return lines.join('\n')
 }
@@ -31,12 +40,13 @@ function wrapAsInstanceESM(
   const bindings = new Map(exportNames.map((name, i) => [name, `__vm_export_${i}`]))
   const binding = (name: string) => bindings.get(name)!
   const functionSlots = new Map(linkedFunctions.map(([name], index) => [name, index]))
-  const read = (name: string) => `__vm_result[${JSON.stringify(name)}]`
+  const read = (name: string) => `__vm_result[${jsString(name)}]`
   const primary = new Map<string, string>()
   for (const group of [...lexicalExports, ...linkedFunctions]) {
     for (const name of group) primary.set(name, group[0])
   }
   const lines = ['var __vm_result, __vm_instance, __vm_ready = 0;']
+  if (instance.awaitable) lines.push('function __vm_AwaitRecord(value) { this.value = value }')
   if (linkedFunctions.length) {
     // Keep the function captured by a cyclic importer identical to the one
     // seen inside the VM. Reassigning the export must not retarget old calls.
@@ -78,12 +88,38 @@ function wrapAsInstanceESM(
       `  return new.target ? ${construct}(${target}, arguments, new.target) : ${apply}(${target}, this, arguments);`, '}')
   }
   lines.push('__vm_instantiate();')
-  for (const [index, [name]] of lexicalExports.entries()) {
-    lines.push(`let ${binding(name)} = __vm_instance.evaluate();`, `__vm_ready = ${index + 1};`)
+  if (instance.awaitable) {
+    // A top-level await yields a marker; settle it and resume synchronously in
+    // the same job, so the next native export declaration is published before
+    // any user microtask can observe it.
+    const advance = () => [
+      'var __vm_pending = __vm_instance.evaluate.next();',
+      'while (__vm_pending instanceof __vm_AwaitRecord) {',
+      '  var __vm_value, __vm_threw = false, __vm_error;',
+      '  try { __vm_value = await __vm_pending.value; }',
+      '  catch (error) { __vm_threw = true; __vm_error = error; }',
+      '  __vm_pending = __vm_threw ? __vm_instance.evaluate.throw(__vm_error) : __vm_instance.evaluate.next(__vm_value);',
+      '}',
+    ]
+    for (const [index, [name]] of lexicalExports.entries()) {
+      lines.push(...advance(), `let ${binding(name)} = __vm_pending;`, `__vm_ready = ${index + 1};`)
+    }
+    if (lexicalExports.length) lines.push('__vm_pending = __vm_instance.evaluate.next();')
+    else lines.push('var __vm_pending = __vm_instance.evaluate.next();')
+    lines.push('while (__vm_pending instanceof __vm_AwaitRecord) {',
+      '  var __vm_value, __vm_threw = false, __vm_error;',
+      '  try { __vm_value = await __vm_pending.value; }',
+      '  catch (error) { __vm_threw = true; __vm_error = error; }',
+      '  __vm_pending = __vm_threw ? __vm_instance.evaluate.throw(__vm_error) : __vm_instance.evaluate.next(__vm_value);',
+      '}')
+  } else {
+    for (const [index, [name]] of lexicalExports.entries()) {
+      lines.push(`let ${binding(name)} = __vm_instance.evaluate();`, `__vm_ready = ${index + 1};`)
+    }
+    lines.push('__vm_instance.evaluate();')
   }
-  lines.push('__vm_instance.evaluate();')
   for (const name of exportNames) {
-    lines.push(`export { ${binding(primary.get(name) ?? name)} as ${JSON.stringify(name)} };`)
+    lines.push(`export { ${binding(primary.get(name) ?? name)} as ${exportNameSyntax(name)} };`)
   }
   return lines.join('\n')
 }
@@ -113,7 +149,7 @@ function sharedRuntimeBinding(artifact: ProgramArtifact): string {
     if (missing.length) throw new Error('script-vm-next shared runtime is missing capabilities: ' + missing.join(', ') + '. Regenerate it with the requirements of every module.');
   }
   return run;
-})(__vm_runtime_run, __vm_runtime_capabilities(), ${JSON.stringify(analyzeRuntimeRequirements(artifact))});`
+})(__vm_runtime_run, __vm_runtime_capabilities(), ${escapeLineSeparators(JSON.stringify(analyzeRuntimeRequirements(artifact)))});`
 }
 
 /**
@@ -126,7 +162,7 @@ function dynamicImportFunction(artifact: ProgramArtifact): string {
   if (!requirements.needsDynamicImport) return ''
   const dispatch = (options: string) => {
     const cases = (artifact.hostModule?.dynamicImports ?? [])
-      .map(specifier => `case ${JSON.stringify(specifier)}: return import(${JSON.stringify(specifier)}${options});`)
+      .map(specifier => `case ${jsString(specifier)}: return import(${jsString(specifier)}${options});`)
     return `switch (s) { ${cases.join(' ')} } return import(s${options});`
   }
   const withOptions = requirements.intrinsics.includes('@script-vm/intrinsic/ImportWithOptions')
@@ -135,7 +171,9 @@ function dynamicImportFunction(artifact: ProgramArtifact): string {
   return `, function(s, options) { ${optionsBranch} ${plain ? dispatch('') : ''} }`
 }
 
-export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode = 'auto', stripMetadata = false): string {
+export function packArtifact(
+  artifact: ProgramArtifact, runtimeMode: RuntimeMode = 'auto', stripMetadata = false,
+): string {
   const runtime = artifact.sharedRuntime ? sharedRuntimeBinding(artifact) : generateRuntimeSource(artifact, runtimeMode)
   const metadata = serializeArtifact(artifact, stripMetadata)
   // The private bridge exists only in this VM's global lookup. A Proxy keeps
@@ -145,6 +183,7 @@ export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode
     ? `var __vm_bridge = function(value) { return __vm_notify(value); };
 ${artifact.moduleInstance?.linkedFunctions.length ? '__vm_bridge.link = __vm_link;' : ''}
 __vm_bridge.Object = Object;
+__vm_bridge.Promise = Promise;
 __vm_bridge.Proxy = Proxy;
 __vm_bridge.TypeError = TypeError;
 // Module namespace exotic objects (ECMA-262): sorted export names plus
@@ -186,17 +225,20 @@ __vm_bridge.namespace = (function(Object, Proxy, Reflect, toStringTag) {
   };
 })(Object, Proxy, Reflect, Symbol.toStringTag);
 __vm_bridge.meta = ${artifact.hostModule?.importMeta ? 'import.meta' : 'undefined'};
-__vm_bridge.imports = [${(artifact.hostImports ?? []).map((_, index) => `__vm_import_${index}`).join(', ')}];
+${artifact.moduleInstance?.awaitable ? '__vm_bridge.await = function(value) { return new __vm_AwaitRecord(value); };' : ''}
+// Namespace variables stay live: host bundle cycles may initialize them after this wrapper.
+__vm_bridge.imports = [];
+${(artifact.hostImports ?? []).map((_, index) => `Object.defineProperty(__vm_bridge.imports, ${index}, { get: function() { return __vm_import_${index}; } });`).join('\n')}
 var __vm_hasGlobal = Reflect.has, __vm_getGlobal = Reflect.get, __vm_ReferenceError = ReferenceError;
 __vm_bridge.getGlobal = function(name, allowMissing) {
   if (__vm_hasGlobal(__vm_global, name)) return __vm_getGlobal(__vm_global, name);
   if (!allowMissing) throw new __vm_ReferenceError(name + ' is not defined');
 };
 var __vm_scope = new Proxy(__vm_global, { get: function(target, key) {
-  if (key === ${JSON.stringify(artifact.notifyIdentifier)}) return __vm_bridge;
+  if (key === ${jsString(artifact.notifyIdentifier!)}) return __vm_bridge;
   return __vm_getGlobal(target, key);
 }, has: function(target, key) {
-  return key === ${JSON.stringify(artifact.notifyIdentifier)} || __vm_hasGlobal(target, key);
+  return key === ${jsString(artifact.notifyIdentifier!)} || __vm_hasGlobal(target, key);
 } });`
     : 'var __vm_scope = __vm_global;'
   const invocation = `(function(__vm_notify){${JS_PREAMBLE}
@@ -212,24 +254,26 @@ return __scriptvmRun(${metadata}, __vm_scope${dynamicImportFunction(artifact)});
     // The shared runtime is requested first: it has no dependencies, so it is
     // evaluated before any module of this program's graph can call into it.
     const runtimeImport = artifact.sharedRuntime
-      ? [`import { __scriptvmRun as __vm_runtime_run, __scriptvmCapabilities as __vm_runtime_capabilities } from ${JSON.stringify(artifact.sharedRuntime.specifier)};`]
+      ? [`import { __scriptvmRun as __vm_runtime_run, __scriptvmCapabilities as __vm_runtime_capabilities } from ${jsString(artifact.sharedRuntime.specifier)};`]
       : []
-    const imports = (artifact.hostImports ?? []).flatMap(({ source, names }, index) => [
-      `import * as __vm_import_${index} from ${JSON.stringify(source)};`,
+    const imports = (artifact.hostImports ?? []).flatMap(({ source, names, attributes }, index) => [
+      `import * as __vm_import_${index} from ${jsString(source)}${attributeText(attributes)};`,
       // Namespace property reads alone do not validate missing named exports.
       // Native import declarations preserve the link-time SyntaxError contract.
-      ...names.map((name, position) => `import { ${JSON.stringify(name)} as __vm_check_${index}_${position} } from ${JSON.stringify(source)};`),
+      ...names.map((name, position) =>
+        `import { ${exportNameSyntax(name)} as __vm_check_${index}_${position} } from ${jsString(source)}${attributeText(attributes)};`),
     ])
     const hostExports = artifact.hostExports ?? []
     const delegated = new Set(hostExports.map(item => item.exported))
-    const forwards = hostExports.map(({ exported, source, imported, namespace }) => namespace
-      ? `export * as ${JSON.stringify(exported)} from ${JSON.stringify(source)};`
-      : `export { ${JSON.stringify(imported)} as ${JSON.stringify(exported)} } from ${JSON.stringify(source)};`)
-    const stars = (artifact.hostStarExports ?? []).map(source => `export * from ${JSON.stringify(source)};`)
+    const forwards = hostExports.map(({ exported, source, imported, namespace, attributes }) => namespace
+      ? `export * as ${exportNameSyntax(exported)} from ${jsString(source)}${attributeText(attributes)};`
+      : `export { ${exportNameSyntax(imported)} as ${exportNameSyntax(exported)} } from ${jsString(source)}${attributeText(attributes)};`)
+    const stars = (artifact.hostStarExports ?? []).map(({ source, attributes }) =>
+      `export * from ${jsString(source)}${attributeText(attributes)};`)
     const local = artifact.exportNames.filter(name => !delegated.has(name))
     const body = artifact.moduleInstance
       ? wrapAsInstanceESM(invocation, local, artifact.moduleInstance)
-      : wrapAsESM(invocation, local)
+      : wrapAsESM(invocation, local, Boolean(artifact.functions[artifact.entryFunctionId]?.async))
     // Never executed: lets host HMR analysis see this module's import.meta.hot use.
     const hot = (artifact.hostModule?.hotMarkers ?? []).map(marker => `if (false) { ${marker}; }`)
     return [...runtimeImport, ...imports, ...forwards, ...stars, body, ...hot].join('\n')

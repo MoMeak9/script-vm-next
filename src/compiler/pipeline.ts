@@ -6,6 +6,7 @@ import { compileProgram, resolveRuntimeMode } from './core-pipeline'
 import { resolutionManifests } from './module-resolution'
 import { CompileError, compileStep } from './diagnostics'
 import { rebaseDynamicImports } from './dynamic-import'
+import { resolveTarget } from './target'
 import type { BundleResult } from './bundler'
 import type { CompiledOutput, CompileOptions, ModuleFormat, ProgramArtifact } from './types'
 
@@ -46,6 +47,7 @@ export default function compile(
 
   const sourceCode = compileStep('read', sourceFile, () => fs.readFileSync(sourceFile, 'utf-8'))
   const format = resolveFormat(sourceFile, sourceCode, options.format)
+  const targetEnvironment = resolveTarget(options.target, sourceFile)
   const entryPath = fs.realpathSync(sourceFile)
   const outputDir = typeof outputFile === 'string' ? path.dirname(path.resolve(outputFile)) : path.dirname(entryPath)
   // Format detection reads the nearest manifest, so it is an input as well.
@@ -61,37 +63,44 @@ export default function compile(
   let inputMap: BundleResult['map']
   let licenses: string[] | undefined
   let relativeImportMarker: string | undefined
+  let moduleAsync = false
+  let bundled = false
   const hostModule: ProgramArtifact['hostModule'] = { dynamicImports: [], importMeta: false, hotMarkers: [] }
 
   if (shouldBundle && (
     format === 'esm' && hasModuleSyntax(sourceCode) ||
     format === 'cjs' && hasCJSSyntax(sourceCode)
   )) {
-    const bundled = compileStep('bundle', sourceFile, () => bundle(sourceFile, {
+    const bundledResult = compileStep('bundle', sourceFile, () => bundle(sourceFile, {
       outputDir,
       external: options.external,
       basePath: options.basePath,
       sourceType: format === 'esm' ? 'module' : 'script',
       sourceMap: Boolean(options.sourcemap),
       preserveExternals: Boolean(options.preserveExternals),
+      target: targetEnvironment,
     }))
-    codeToCompile = bundled.code
-    exportNames = bundled.entryExports
-    notifyIdentifier = bundled.notifyIdentifier
-    exportsIdentifier = bundled.exportsIdentifier
-    hostImports = bundled.hostImports
-    hostExports = bundled.hostExports
-    for (const input of bundled.inputs) watchFiles.add(input)
-    inputMap = bundled.map
-    licenses = bundled.licenses
-    relativeImportMarker = bundled.relativeImportMarker
-    hostModule.dynamicImports = bundled.dynamicImports
+    bundled = true
+    codeToCompile = bundledResult.code
+    exportNames = bundledResult.entryExports
+    notifyIdentifier = bundledResult.notifyIdentifier
+    exportsIdentifier = bundledResult.exportsIdentifier
+    hostImports = bundledResult.hostImports
+    hostExports = bundledResult.hostExports
+    for (const input of bundledResult.inputs) watchFiles.add(input)
+    inputMap = bundledResult.map
+    licenses = bundledResult.licenses
+    relativeImportMarker = bundledResult.relativeImportMarker
+    hostModule.dynamicImports = bundledResult.dynamicImports
+    hostModule.importMeta = Boolean(bundledResult.importMeta)
+    moduleAsync = Boolean(bundledResult.asyncModule)
   }
 
   const output = compileProgram(codeToCompile, {
     filename: sourceFile, format, debug: options.debug, runtime,
     exportNames, exportsIdentifier, notifyIdentifier, hostImports, hostExports, licenses,
-    hostModule, relativeImportMarker,
+    hostModule, relativeImportMarker, moduleAsync, target: targetEnvironment,
+    targetSourceChecked: bundled,
     prepareImports: relativeImportMarker ? undefined : file => {
       const literals = new Set<string>()
       rebaseDynamicImports(file, entryPath, outputDir, '@script-vm/intrinsic/RelativeSpecifier', literals,

@@ -59,11 +59,14 @@ export function readMetadata(source) {
 
 export function variants(metadata) {
   const known = new Set(['onlyStrict', 'noStrict', 'raw', 'generated', 'module', 'async', 'CanBlockIsTrue', 'CanBlockIsFalse', 'non-deterministic'])
-  const unsupported = metadata.flags.filter(flag => !known.has(flag) || ['module', 'async', 'CanBlockIsTrue', 'CanBlockIsFalse', 'non-deterministic'].includes(flag))
+  // Async script tests run through the $DONE/print protocol. Modules still
+  // need the file API and are rejected by this script runner.
+  const unsupported = metadata.flags.filter(flag => !known.has(flag) || ['module', 'CanBlockIsTrue', 'CanBlockIsFalse', 'non-deterministic'].includes(flag))
   if (metadata.negative?.phase === 'resolution') unsupported.push('resolution-phase module tests')
   if (unsupported.length) return [{ mode: 'unsupported', skip: `Unsupported execution requirements: ${unsupported.join(', ')}` }]
-  if (metadata.flags.includes('raw')) return [{ mode: 'raw' }]
-  if (metadata.flags.includes('onlyStrict')) return [{ mode: 'strict' }]
-  if (metadata.flags.includes('noStrict')) return [{ mode: 'sloppy' }]
-  return [{ mode: 'sloppy' }, { mode: 'strict' }]
+  const async = metadata.flags.includes('async')
+  if (metadata.flags.includes('raw')) return [{ mode: 'raw', async }]
+  if (metadata.flags.includes('onlyStrict')) return [{ mode: 'strict', async }]
+  if (metadata.flags.includes('noStrict')) return [{ mode: 'sloppy', async }]
+  return [{ mode: 'sloppy', async }, { mode: 'strict', async }]
 }

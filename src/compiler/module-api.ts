@@ -3,7 +3,8 @@ import { stageModuleEvaluation } from './module-evaluation'
 import { outputOptions } from './ai-notice'
 import { compileProgram, resolveRuntimeMode } from './core-pipeline'
 import { CompileError, compileStep } from './diagnostics'
-import type { CompiledOutput, OutputOptions, RuntimeMode } from './types'
+import { resolveTarget } from './target'
+import type { CompiledOutput, EcmaTarget, OutputOptions, RuntimeMode } from './types'
 
 export interface CompileModuleOptions extends OutputOptions {
   /** Module identity for diagnostics; it is never read and need not exist. */
@@ -11,6 +12,8 @@ export interface CompileModuleOptions extends OutputOptions {
   /** Assemble only required runtime capabilities by default. */
   runtime?: RuntimeMode
   debug?: boolean
+  /** Deployment ECMAScript baseline for the wrapper and interpreter (default es2022). */
+  target?: EcmaTarget
   /**
    * Keep every import as a native import with its original specifier (the
    * only mode: the string API never reads or resolves dependencies).
@@ -50,6 +53,7 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     })
   }
   const runtime = resolveRuntimeMode(options.runtime, filename)
+  const target = resolveTarget(options.target, filename)
   if (options.sharedRuntime !== undefined && options.sharedRuntime !== 'import') {
     throw new CompileError("sharedRuntime must be 'import' or omitted.", { code: 'INVALID_OPTION', stage: 'input', filename })
   }
@@ -61,10 +65,14 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
   if (options.sourcemap !== undefined && typeof options.sourcemap !== 'boolean') {
     throw new CompileError('sourcemap must be a boolean.', { code: 'INVALID_OPTION', stage: 'input', filename })
   }
-  const linked = compileStep('bundle', filename, () => bundleModuleSource(source, filename, Boolean(options.sourcemap)))
+  const linked = compileStep('bundle', filename, () => bundleModuleSource(
+    source, filename, Boolean(options.sourcemap), target,
+  ))
   return compileProgram(linked.code, {
     filename, format: 'esm', debug: options.debug, runtime,
     ...outputOptions(options),
+    target,
+    targetSourceChecked: true,
     licenses: linked.licenses,
     exportNames: linked.entryExports,
     exportsIdentifier: linked.exportsIdentifier,
@@ -73,6 +81,9 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     hostExports: linked.hostExports,
     hostStarExports: linked.hostStarExports,
     stageModule: file => stageModuleEvaluation(file, linked),
+    liftModuleAwait: linked.asyncModule
+      ? { instance: linked.instanceIdentifier, bridge: linked.notifyIdentifier }
+      : undefined,
     sourceMap: options.sourcemap ? { inputMap: linked.map } : undefined,
     sharedRuntime: options.sharedRuntime ? { specifier: options.runtimeImport! } : undefined,
     hostModule: { dynamicImports: linked.dynamicImports, importMeta: linked.importMeta, hotMarkers: linked.hotMarkers },

@@ -22,6 +22,8 @@ The playground is deployed through GitHub Actions to GitHub Pages. The project u
   `relations: derived-from: reference.project-readme;`
 - [JavaScript compatibility / JavaScript 兼容性](compatibility.md) — English — Verified cases and remaining semantic boundaries / 已验证场景与剩余语义边界\
   `authority-id: reference.compatibility`
+- [ES2015 boundary audit / ES2015 边界审计](es2015-boundaries.md) — English — Dynamic source, tail calls, script globals, reflection and built-in decisions / 动态源码、尾调用、脚本全局环境、反射与内建库的决策记录\
+  `relations: supports: reference.compatibility;`
 - [Class evaluation compatibility / 类求值兼容性](class-lexical-semantics.md) — English — Class lexical scope, heritage and `super()` resolution / 类词法作用域、继承表达式与 `super()` 解析\
   `relations: supports: reference.compatibility;`
 - [Enhanced object literal compatibility / 增强对象字面量兼容性](es2015-object-semantics.md) — English — Object literal normalization / 对象字面量规范化\
@@ -40,6 +42,8 @@ The playground is deployed through GitHub Actions to GitHub Pages. The project u
   `authority-id: reference.ai-usage-notice`
 - [Test262 baseline / Test262 基线](test262.md) — English — Pinned upstream tests, runner, scope and known exclusions / 固定上游版本、执行器、范围与已知排除项\
   `authority-id: testing.test262`
+- [Production acceptance / 生产验收](acceptance.md) — English — Packed tarball, entry points, deployment behaviors, browsers and regression budgets / 安装包入口、部署行为、浏览器与回归预算\
+  `authority-id: testing.acceptance`
 - [Browser playground / 浏览器演示页](playground.md) — English — Usage, execution isolation, Pages deployment / 使用、执行隔离、Pages 部署\
   `authority-id: reference.playground`
 - [Release guide / 发布指南](releasing.md) — English — Package validation, license and npm publishing setup / 安装包验收、许可证与 npm 发布配置\

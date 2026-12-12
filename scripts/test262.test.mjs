@@ -1,15 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readMetadata, variants } from './test262/metadata.mjs'
-import { executeVariant } from './test262/execute.mjs'
+import { executeAsyncVariant, executeVariant } from './test262/execute.mjs'
 import { runJobs } from './test262/pool.mjs'
-import { loadCorpus, runtimeModes, summarize } from './test262/run.mjs'
+import { assertDenominators, failureTaxonomy, loadCorpus, runtimeModes, summarize } from './test262/run.mjs'
 import { buildAuditReport, classifyDependency, collectAuditJobs, parseAuditArgs, selectAuditCase } from './test262/audit.mjs'
 
 const metadata = (body = '') => readMetadata(`/*---\n${body}\n---*/\n`)
@@ -37,11 +38,12 @@ test('rejects missing, duplicated, conflicting, and malformed execution metadata
 })
 
 test('schedules strict and sloppy variants, respecting onlyStrict/noStrict/raw', () => {
-  assert.deepEqual(variants(metadata()), [{ mode: 'sloppy' }, { mode: 'strict' }])
-  assert.deepEqual(variants(metadata('flags: [onlyStrict]')), [{ mode: 'strict' }])
-  assert.deepEqual(variants(metadata('flags: [noStrict]')), [{ mode: 'sloppy' }])
-  assert.deepEqual(variants(metadata('flags: [raw]')), [{ mode: 'raw' }])
-  for (const flag of ['async', 'module', 'future-unknown-flag', 'CanBlockIsTrue']) assert.match(variants(metadata(`flags: [${flag}]`))[0].skip, /Unsupported/)
+  assert.deepEqual(variants(metadata()), [{ mode: 'sloppy', async: false }, { mode: 'strict', async: false }])
+  assert.deepEqual(variants(metadata('flags: [onlyStrict]')), [{ mode: 'strict', async: false }])
+  assert.deepEqual(variants(metadata('flags: [noStrict]')), [{ mode: 'sloppy', async: false }])
+  assert.deepEqual(variants(metadata('flags: [raw]')), [{ mode: 'raw', async: false }])
+  assert.deepEqual(variants(metadata('flags: [async]')), [{ mode: 'sloppy', async: true }, { mode: 'strict', async: true }])
+  for (const flag of ['module', 'future-unknown-flag', 'CanBlockIsTrue']) assert.match(variants(metadata(`flags: [${flag}]`))[0].skip, /Unsupported/)
   assert.match(variants(metadata('negative:\n  phase: resolution\n  type: SyntaxError'))[0].skip, /resolution/)
 })
 
@@ -120,6 +122,60 @@ test('an execution timeout fails even if a runtime Error is expected', () => {
   assert.equal(result.timeout, true)
 })
 
+test('async tests complete through $DONE and print without becoming timeouts', async () => {
+  const asyncRun = overrides => executeAsyncVariant({
+    source: '$DONE();', filename: 'async.js', metadata: metadata('flags: [async]'), mode: 'sloppy',
+    harness: [], compile, timeoutMs: 200, ...overrides,
+  })
+  assert.equal((await asyncRun()).status, 'pass')
+  assert.equal((await asyncRun({ source: "print('Test262:AsyncTestComplete')" })).status, 'pass')
+  assert.equal((await asyncRun({ source: 'Promise.resolve().then(() => $DONE())' })).status, 'pass')
+  const failure = await asyncRun({ source: "$DONE(new TypeError('async boom'))" })
+  assert.equal(failure.status, 'fail')
+  assert.match(failure.detail, /Async test failed: TypeError: async boom/)
+  const printed = await asyncRun({ source: "print('Test262:AsyncTestFailure:Test262Error: expected')" })
+  assert.equal(printed.status, 'fail')
+  assert.match(printed.detail, /expected/)
+})
+
+test('async tests fail for missing and duplicate completion or synchronous throws', async () => {
+  const asyncRun = overrides => executeAsyncVariant({
+    source: '', filename: 'async.js', metadata: metadata('flags: [async]'), mode: 'sloppy',
+    harness: [], compile, timeoutMs: 30, ...overrides,
+  })
+  const missing = await asyncRun()
+  assert.equal(missing.status, 'fail')
+  assert.equal(missing.timeout, true)
+  const duplicate = await asyncRun({ source: '$DONE(); $DONE();' })
+  assert.equal(duplicate.status, 'fail')
+  assert.match(duplicate.detail, /more than once/)
+  const thrown = await asyncRun({ source: 'throw new Error("sync boom")' })
+  assert.equal(thrown.status, 'fail')
+  assert.match(thrown.detail, /Unexpected runtime failure/)
+})
+
+test('async tests fail on an unhandled rejection without affecting later tests', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'script-vm-test262-async-'))
+  const runner = pathToFileURL(join(import.meta.dirname, 'test262', 'execute.mjs')).href
+  try {
+    const script = join(directory, 'rejection.mjs')
+    writeFileSync(script, `
+      import { executeAsyncVariant } from ${JSON.stringify(runner)}
+      const result = await executeAsyncVariant({
+        source: 'Promise.reject(new Error("leaked"))', filename: 'async.js',
+        metadata: { flags: ['async'], includes: [], features: [] },
+        mode: 'sloppy', harness: [], timeoutMs: 100,
+        compile: source => ({ code: source }),
+      })
+      process.stdout.write(JSON.stringify(result))
+    `)
+    const output = execFileSync(process.execPath, [script], { encoding: 'utf8' })
+    const result = JSON.parse(output)
+    assert.equal(result.status, 'fail')
+    assert.match(result.detail, /Unhandled rejection: Error: leaked/)
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
 test('worker timeout and unexpected exit fail explicitly and do not prevent later cases', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'script-vm-test262-worker-'))
   const filename = join(directory, 'worker.mjs')
@@ -160,6 +216,43 @@ test('integrity verification fails closed for tampering, unpinned includes, and 
 
 test('reports failures, skips, and timeouts honestly as separate counts', () => {
   assert.deepEqual(summarize([{ path: 'one', status: 'pass' }, { path: 'one', status: 'fail', timeout: true }, { path: 'two', status: 'skip' }]), { files: 2, variants: 3, passed: 1, failed: 1, skipped: 1, timedOut: 1 })
+  assert.deepEqual(failureTaxonomy([
+    { status: 'pass' }, { status: 'fail', engine: 'native' }, { status: 'fail', engine: 'vm' },
+    { status: 'fail', timeout: true }, { status: 'fail', workerError: true }, { status: 'skip', detail: 'Unsupported flag' },
+  ]), { passed: 1, 'native-unsupported': 1, 'spec-divergence': 0, 'vm-defect': 1, harness: 1, excluded: 1, timeout: 1 })
+})
+
+test('loads only the requested entry points and applies single-case rerun filters', () => {
+  const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-entries-'))
+  try {
+    const files = [
+      ['LICENSE', ''],
+      ['harness/sta.js', ''],
+      ['harness/assert.js', ''],
+      ['test/script.js', '/*---\nflags: [noStrict]\n---*/\nvar a = 1;'],
+      ['test/async.js', '/*---\nflags: [noStrict, async]\n---*/\n$DONE();'],
+      ['test/module.js', '/*---\nflags: [module]\n---*/\nexport var a = 1;'],
+      ['test/helper_FIXTURE.js', 'export var a = 1;'],
+    ].map(([path, contents]) => {
+      const absolute = join(root, path)
+      mkdirSync(dirname(absolute), { recursive: true })
+      writeFileSync(absolute, contents)
+      return { path, sha256: createHash('sha256').update(contents).digest('hex') }
+    })
+    files.find(file => file.path === 'test/async.js').entry = 'async-script'
+    files.find(file => file.path === 'test/module.js').entry = 'module'
+    files.find(file => file.path === 'test/helper_FIXTURE.js').entry = 'fixture'
+    writeFileSync(join(root, 'manifest.json'), JSON.stringify({ upstream: 'test', revision: 'r', files }))
+    const { jobs } = loadCorpus(root)
+    assert.deepEqual(jobs.map(job => [job.path, job.entry, job.async]), [
+      ['test/script.js', 'script', false], ['test/async.js', 'async-script', true],
+    ])
+    assert.deepEqual(loadCorpus(root, { pathFilters: ['script.js'] }).jobs.map(job => job.path), ['test/script.js'])
+    assert.throws(() => loadCorpus(root, { pathFilters: ['missing'] }), /empty/)
+    files.find(file => file.path === 'test/async.js').sha256 = 'tampered'
+    writeFileSync(join(root, 'manifest.json'), JSON.stringify({ upstream: 'test', revision: 'r', files }))
+    assert.throws(() => loadCorpus(root), /integrity/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('audit selects only ES2015 script cases and names every exclusion', () => {
@@ -309,5 +402,74 @@ test('workers are recycled after a bounded number of variants without losing res
     assert.equal(new Set(recycled.map(result => result.detail)).size, 3)
     const reused = await runJobs(jobs, { workers: 1, workerFile: pathToFileURL(workerFile) })
     assert.equal(new Set(reused.map(result => result.detail)).size, 1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('module gate judges compile-time and link-time negatives per entry mode', async () => {
+  const { judge, GRAPH_EXCLUSIONS, parseModuleGateArgs } = await import('./test262/module-gate.mjs')
+  const parse = metadata('flags: [module]\nnegative:\n  phase: parse\n  type: SyntaxError')
+  const parseError = Object.assign(new Error('Unexpected token'), {
+    code: 'BUNDLE_ERROR', stage: 'bundle', cause: Object.assign(new SyntaxError('Unexpected token'), { code: 'BABEL_PARSER_SYNTAX_ERROR' }),
+  })
+  // compileModule reports source parse failures as a bundle-phase diagnostic.
+  assert.equal(judge(parse, 'mixed', { compileError: parseError }).status, 'pass')
+  assert.equal(judge(parse, 'graph', { compileError: parseError }).status, 'pass')
+  assert.equal(judge(parse, 'mixed', { outcome: { ok: true } }).status, 'fail')
+  // Compiled modes must reject a parse negative themselves; a host-time
+  // SyntaxError from the emitted module does not satisfy the gate.
+  assert.equal(judge(parse, 'mixed', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'fail')
+  assert.equal(judge(parse, 'bundled', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'fail')
+  assert.equal(judge(parse, 'graph', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'fail')
+  assert.equal(judge(parse, 'native', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'pass')
+  const resolution = metadata('flags: [module]\nnegative:\n  phase: resolution\n  type: SyntaxError')
+  assert.equal(judge(resolution, 'mixed', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'pass')
+  assert.equal(judge(resolution, 'bundled', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'fail')
+  assert.equal(judge(resolution, 'bundled', {
+    compileError: Object.assign(new Error('ambiguous'), { code: 'BUNDLE_ERROR', stage: 'bundle', cause: new SyntaxError('ambiguous') }),
+  }).status, 'pass')
+  assert.equal(judge(metadata('flags: [module]'), 'graph', { outcome: { harness: true, name: 'Error', message: 'x' } }).failure, 'harness')
+  assert.equal(GRAPH_EXCLUSIONS.size, 1)
+  const options = parseModuleGateArgs(['--mode=mixed', '--runtime=auto', '--path=module-code/a.js', '--workers=2'])
+  assert.deepEqual([options.modes, options.runtimes, options.paths, options.workers], [['mixed'], ['auto'], ['module-code/a.js'], 2])
+  assert.throws(() => parseModuleGateArgs(['--mode=unknown']), /Unknown/)
+  for (const args of [
+    ['--mode=mixed', '--mode=graph'],
+    ['--runtime=auto', '--runtime=full'],
+    ['--workers=2', '--workers=3'],
+  ]) assert.throws(() => parseModuleGateArgs(args), /Duplicate argument/)
+  assert.deepEqual(parseModuleGateArgs(['--path=a', '--path=b']).paths, ['a', 'b'])
+})
+
+test('fails a shrunken selection but exempts focused reruns', () => {
+  const jobs = [
+    { path: 'test/a.js', entry: 'script' },
+    { path: 'test/a.js', entry: 'script' },
+  ]
+  const manifest = {
+    selection: {
+      expected: {
+        script: { files: 1, variants: 2 },
+        'async-script': { files: 1, variants: 1 },
+      },
+    },
+  }
+  assert.throws(() => assertDenominators(manifest, jobs), /Stale Test262 denominator for async-script/)
+  assert.doesNotThrow(() => assertDenominators(manifest, jobs, ['a.js']))
+  assert.doesNotThrow(() => assertDenominators({ selection: {} }, jobs))
+})
+
+test('module gate resolves relative fixtures and reports the pinned native exclusions', async () => {
+  const { moduleClosure } = await import('./test262/module-gate.mjs')
+  const { MODULE_NATIVE_EXCLUSIONS } = await import('./test262/vendor.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'script-vm-test262-closure-'))
+  try {
+    mkdirSync(join(root, 'test/language/module-code'), { recursive: true })
+    writeFileSync(join(root, 'test/language/module-code/main.js'), "import { value } from './dep_FIXTURE.js';\nexport { value };\n")
+    writeFileSync(join(root, 'test/language/module-code/dep_FIXTURE.js'), "export { value } from './leaf.js';\n")
+    writeFileSync(join(root, 'test/language/module-code/leaf.js'), 'export var value = 1;\n')
+    assert.deepEqual(moduleClosure(root, 'test/language/module-code/main.js').sort(), [
+      'test/language/module-code/dep_FIXTURE.js', 'test/language/module-code/leaf.js', 'test/language/module-code/main.js',
+    ])
+    assert.equal(MODULE_NATIVE_EXCLUSIONS.size, 5)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
