@@ -213,14 +213,124 @@ describe('compileModule', () => {
     expect(compileModule('export const x = 1;').code).not.toContain('import.meta')
   })
 
+  it('matches native top-level await publication and ordering', () => {
+    const { native, vm } = differential({
+      'virtual.mjs': [
+        "globalThis.log = ['start'];",
+        "export let state = 'before';",
+        "log.push('declared', state);",
+        "export const value = await Promise.resolve(42).then(x => (log.push('tick'), x));",
+        "log.push('resumed'); state = 'after';",
+        "export let late = await Promise.resolve('late');",
+        "log.push('done', late);",
+      ].join('\n'),
+      'main.mjs': "import * as mod from './virtual.mjs';\n" + print('[globalThis.log, mod.value, mod.state, mod.late]'),
+    }, ['virtual.mjs'])
+    expect(native).toEqual({
+      status: 0, stdout: '[["start","declared","before","tick","resumed","done","late"],42,"after","late"]', error: null,
+    })
+    expect(vm).toEqual(native)
+  })
+
+  it('runs top-level for-await over sync and thenable iterables', () => {
+    const { native, vm } = differential({
+      'virtual.mjs': [
+        'export const out = [];',
+        'for await (const value of [Promise.resolve(1), 2, { then(resolve) { resolve(3); } }]) out.push(value);',
+      ].join('\n'),
+      'main.mjs': "import { out } from './virtual.mjs';\n" + print('out'),
+    }, ['virtual.mjs'])
+    expect(native).toEqual({ status: 0, stdout: '[1,2,3]', error: null })
+    expect(vm).toEqual(native)
+  })
+
+  it('propagates top-level await rejections and evaluates a failed module once', () => {
+    const { native, vm } = differential({
+      'virtual.mjs': [
+        "globalThis.log = [];",
+        "log.push('start');",
+        "export const value = await Promise.reject(new Error('boom'));",
+      ].join('\n'),
+      'main.mjs': [
+        "globalThis.log = [];",
+        'for (let attempt = 0; attempt < 2; attempt++) {',
+        "  try { await import('./virtual.mjs'); } catch (error) { log.push(error.message); }",
+        '}',
+        print('log'),
+      ].join('\n'),
+    }, ['virtual.mjs'])
+    expect(native).toEqual({ status: 0, stdout: '["start","boom","boom"]', error: null })
+    expect(vm).toEqual(native)
+  })
+
+  it('matches native top-level await in a cycle', () => {
+    const { native, vm } = differential({
+      'a.mjs': [
+        "import './b.mjs';",
+        "export let a = 'a';",
+        "export const done = await Promise.resolve('a-done');",
+      ].join('\n'),
+      'b.mjs': [
+        "import { a } from './a.mjs';",
+        'export const read = () => a;',
+        "export const done = await Promise.resolve('b-done');",
+      ].join('\n'),
+      'main.mjs': [
+        "import { read, done as bDone } from './b.mjs';",
+        "import { done as aDone } from './a.mjs';",
+        print('[read(), aDone, bDone]'),
+      ].join('\n'),
+    }, ['a.mjs', 'b.mjs'])
+    expect(native).toEqual({ status: 0, stdout: '["a","a-done","b-done"]', error: null })
+    expect(vm).toEqual(native)
+  })
+
+  it('links JSON modules and re-exports with their import attributes', () => {
+    const { native, vm } = differential({
+      'data.json': '{"x":42,"nested":{"__proto__":{"polluted":true}}}',
+      'virtual.mjs': [
+        "import data from './data.json' with { type: 'json' };",
+        "export { default as forwarded } from './data.json' with { type: 'json' };",
+        'export const out = [data.x, Object.prototype.hasOwnProperty.call(data.nested, "__proto__"), data.nested.__proto__.polluted];',
+      ].join('\n'),
+      'main.mjs': "import { out, forwarded } from './virtual.mjs';\n" + print('[out, forwarded.x, forwarded.nested.__proto__.polluted]'),
+    }, ['virtual.mjs'])
+    expect(native).toEqual({ status: 0, stdout: '[[42,true,true],42,true]', error: null })
+    expect(vm).toEqual(native)
+
+    const output = compileModule("import data from './d.json' with { type: 'json' };\nexport default data.x;\n", { filename: 'json.mjs' })
+    expect(output.code).toMatch(/from "\.\/d\.json" with \{ "type": "json" \}/)
+  })
+
+  it('reports unsupported import attributes at their source position', () => {
+    let error: CompileError | undefined
+    try {
+      compileModule("import data from './d.css' with { type: 'css' };\nexport default data;\n", { filename: '/nowhere/style.mjs' })
+    } catch (caught) {
+      error = caught as CompileError
+    }
+    expect(error).toBeInstanceOf(CompileError)
+    expect(error).toMatchObject({
+      code: 'UNSUPPORTED_FEATURE', stage: 'bundle', filename: '/nowhere/style.mjs', line: 1, column: 35,
+    })
+    expect(error!.message).toMatch(/only \{ type: 'json' \} is available/)
+
+    expect(() => compileModule([
+      "import data from './d.json' with { type: 'json' };",
+      "import plain from './d.json';",
+      'export default [data, plain];',
+    ].join('\n'), { filename: '/nowhere/both.mjs' })).toThrow(/both with and without/)
+  })
+
   it('reads no files and validates its options', () => {
     const output = compileModule("import x from './does-not-exist.mjs';\nexport default x;\n", { filename: '/nowhere/entry.mjs' })
     expect(output.code).toContain('"./does-not-exist.mjs"')
     expect(output.watchFiles).toBeUndefined()
     expect(() => compileModule('export const = 1;')).toThrow(CompileError)
-    expect(() => compileModule("import data from './x.json' with { type: 'json' };")).toThrow(/Import attributes/)
+    expect(compileModule("import data from './x.json' with { type: 'json' };\nexport default data;").code)
+      .toContain('with { "type": "json" }')
+    expect(compileModule('await null; export const x = 1;').code).toContain('__vm_AwaitRecord')
     expect(() => compileModule('export {}', { externalizeAll: false as true })).toThrow(/externalizeAll/)
     expect(() => compileModule(42 as unknown as string)).toThrow(/Source must be a string/)
-    expect(() => compileModule('await null; export const x = 1;')).toThrow(CompileError)
   })
 })

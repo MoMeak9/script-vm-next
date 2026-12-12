@@ -1586,6 +1586,75 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
   return file
 }
 
+/** One-based location of the first module-level await, including for-await. */
+export function findTopLevelAwait(file: t.File): { line: number; column: number } | undefined {
+  let found: { line: number; column: number } | undefined
+  const record = (node: t.Node) => {
+    if (found) return
+    const start = node.loc?.start
+    found = { line: start?.line ?? 1, column: (start?.column ?? 0) + 1 }
+  }
+  traverse(file, {
+    AwaitExpression(path) {
+      if (path.getFunctionParent()) return
+      record(path.node)
+      path.stop()
+    },
+    ForOfStatement(path) {
+      if (!path.node.await || path.getFunctionParent()) return
+      record(path.node)
+      path.stop()
+    },
+  })
+  return found
+}
+
+/** One-based location of the first `import.meta` use. */
+export function findImportMeta(file: t.File): { line: number; column: number } | undefined {
+  let found: { line: number; column: number } | undefined
+  t.traverseFast(file, node => {
+    if (found || !t.isMetaProperty(node) || node.meta.name !== 'import') return
+    const start = node.loc?.start
+    found = { line: start?.line ?? 1, column: (start?.column ?? 0) + 1 }
+  })
+  return found
+}
+
+/**
+ * A module instance factory is parsed as an async generator so top-level await
+ * and for-await are legal while normalization rewrites them. Turn it back into
+ * a sync generator whose awaits yield a marker the host wrapper settles; the
+ * sync steps keep lexical export publication in lockstep with evaluation.
+ */
+export function liftModuleInstanceAwait(file: t.File, instanceIdentifier: string, bridgeIdentifier: string): void {
+  let factory: NodePath<t.FunctionExpression> | undefined
+  traverse(file, {
+    VariableDeclarator(path) {
+      if (!t.isIdentifier(path.node.id, { name: instanceIdentifier })) return
+      const init = path.get('init')
+      if (!init.isCallExpression()) return
+      const callee = init.get('callee')
+      if (!callee.isFunctionExpression()) return
+      factory = callee
+      path.stop()
+    },
+  })
+  if (!factory) throw new Error('Missing module factory for top-level await')
+  if (!factory.node.generator) throw new Error('Module factory is not a generator')
+  if (!factory.node.async) return
+  factory.traverse({
+    Function(inner) { inner.skip() },
+    AwaitExpression(path) {
+      path.replaceWith(t.yieldExpression(t.callExpression(
+        t.memberExpression(t.identifier(bridgeIdentifier), t.identifier('await')),
+        [path.node.argument],
+      )))
+      path.skip()
+    },
+  })
+  factory.node.async = false
+}
+
 /** Check original inputs before bundling or a loop/pattern rewrite moves the
  * declaration. A plain lexical binding would silently omit disposal. */
 export function validateResourceDeclarations(file: t.File, filename?: string): void {

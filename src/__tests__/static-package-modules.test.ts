@@ -257,14 +257,16 @@ describe('static package ESM linking', () => {
   })
 
   it.each([
-    ['.json', '{}'], ['.node', ''], ['.wasm', ''],
-  ])('diagnoses unsupported %s loaders without evaluating dependencies', (extension, contents) => {
+    ['.json', '{}', /requires the import attribute \{ type: 'json' \}/],
+    ['.node', '', /requires a loader/],
+    ['.wasm', '', /requires a loader/],
+  ])('diagnoses unsupported %s loaders without evaluating dependencies', (extension, contents, message) => {
     const directory = fixture({
       'entry.mjs': `import value from 'state'; export { value };`,
       'node_modules/state/package.json': packageJSON({ exports: `./index${extension}` }),
       [`node_modules/state/index${extension}`]: contents,
     })
-    expect(() => transform(path.join(directory, 'entry.mjs'), { format: 'esm' })).toThrow('requires a loader')
+    expect(() => transform(path.join(directory, 'entry.mjs'), { format: 'esm' })).toThrow(message)
   })
 
   it.each(['data:text/javascript,export default 1', './other.mjs?instance=1'])('diagnoses unsupported module identities: %s', specifier => {

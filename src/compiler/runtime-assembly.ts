@@ -137,6 +137,10 @@ function specializeDispatch(ast: t.File, requirements: RuntimeRequirements): voi
           && memberName(path.node.test.left, 'meta') === 'argumentsSlot') {
           path.remove()
         }
+        if (name === 'executeEntryFunction' && memberName(path.node.test, 'entryMeta') === 'async' && !kinds.has('async')) {
+          if (!path.node.alternate) fail('entry async branch has no fallback')
+          path.replaceWith(path.node.alternate)
+        }
       },
     },
     ConditionalExpression(path) {

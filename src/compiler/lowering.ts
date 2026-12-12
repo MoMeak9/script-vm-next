@@ -165,7 +165,11 @@ class FunctionBuilder {
 class ModuleLowerer {
   functions: FunctionBuilder[] = []
 
-  constructor(private readonly exportsIdentifier = '__exports', private readonly scriptGlobals = false) {}
+  constructor(
+    private readonly exportsIdentifier = '__exports',
+    private readonly scriptGlobals = false,
+    private readonly moduleAsync = false,
+  ) {}
 
   compile(file: t.File): LoweredProgram {
     const entry = this.compileProgram(file.program)
@@ -191,6 +195,7 @@ class ModuleLowerer {
     const builder = this.createFunction(null, [], undefined, undefined, {
       strict: program.sourceType === 'module' || program.directives.some((directive) => directive.value.value === 'use strict'),
       module: program.sourceType === 'module',
+      async: this.moduleAsync,
     })
     this.predeclareFunctionBindings(program.body, builder)
     this.predeclareLexicalBindings(program.body, builder, builder.rootScope)
@@ -1404,7 +1409,7 @@ class ModuleLowerer {
   }
 }
 
-export function lowerToIR(file: t.File, exportsIdentifier = '__exports', scriptGlobals = false): LoweredProgram {
-  const lowerer = new ModuleLowerer(exportsIdentifier, scriptGlobals)
+export function lowerToIR(file: t.File, exportsIdentifier = '__exports', scriptGlobals = false, moduleAsync = false): LoweredProgram {
+  const lowerer = new ModuleLowerer(exportsIdentifier, scriptGlobals, moduleAsync)
   return lowerer.compile(file)
 }

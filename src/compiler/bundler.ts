@@ -17,9 +17,10 @@ import type { NodePath } from '@babel/traverse'
 import * as types from '@babel/types'
 import generator from '@babel/generator'
 import { collectLicenses } from './ai-notice'
-import { validateResourceDeclarations } from './frontend'
+import { findImportMeta, findTopLevelAwait, validateResourceDeclarations } from './frontend'
+import { CompileError } from './diagnostics'
 import { rebaseDynamicImports } from './dynamic-import'
-import type { ProgramArtifact } from './types'
+import type { ImportAttributes, ProgramArtifact } from './types'
 import { resolutionManifests, resolveStaticImports, type ResolvedImport } from './module-resolution'
 import { MappedConcat, type MappedCode } from './sourcemap'
 
@@ -52,6 +53,11 @@ interface ModuleInfo {
   deps: string[] // ids of modules this module imports
   imports?: Map<string, ResolvedImport>
   licenses: string[]
+  /** Module-level await suspends evaluation until the value settles. */
+  asyncModule?: boolean
+  asyncPosition?: { line: number; column: number }
+  /** First `import.meta` use; only the entry may keep its host identity. */
+  importMeta?: { line: number; column: number }
 }
 
 // ────────────────────────────────────────────────
@@ -102,23 +108,40 @@ function collectModules(
   preserveExternals = false
 ): Map<string, ModuleInfo> {
   const modules = new Map<string, ModuleInfo>()
-  function visit(absPath: string) {
+  function visit(absPath: string, json = false) {
     const realPath = fs.realpathSync(absPath)
     const id = path.relative(entryDir, realPath)
     if (modules.has(id)) return
     recordInput(inputs, realPath)
-    const source = fs.readFileSync(realPath, 'utf-8')
+    const source = json ? jsonModuleSource(realPath) : fs.readFileSync(realPath, 'utf-8')
     const ast = parseModule(source)
-    validateResourceDeclarations(ast, realPath)
+    if (!json) validateResourceDeclarations(ast, realPath)
+    const asyncPosition = findTopLevelAwait(ast)
+    const importMeta = findImportMeta(ast)
     const specifiers: string[] = []
+    const jsonSpecifiers = new Set<string>()
+    const attributesBySpecifier = new Map<string, ImportAttributes | undefined>()
+    const importPosition = new Map<string, types.Node>()
     for (const node of ast.program.body) {
-      if (types.isImportDeclaration(node) || types.isExportAllDeclaration(node)
-        || types.isExportNamedDeclaration(node) && node.source) {
-        if (node.attributes?.length || node.assertions?.length) {
-          throw new Error(`Import attributes require a loader and are not supported in '${realPath}'`)
-        }
-        specifiers.push(node.source!.value)
+      if (!(types.isImportDeclaration(node) || types.isExportAllDeclaration(node)
+        || types.isExportNamedDeclaration(node) && node.source)) continue
+      const attributes = readImportAttributes(node, realPath)
+      const specifier = node.source!.value
+      if (attributesBySpecifier.has(specifier)
+        && attributesBySpecifier.get(specifier)?.type !== attributes?.type) {
+        const start = node.loc?.start
+        throw new CompileError(
+          `Import '${specifier}' is used both with and without { type: 'json' } in '${realPath}'.`,
+          {
+            code: 'BUNDLE_ERROR', stage: 'bundle', filename: realPath,
+            line: start?.line, column: start ? start.column + 1 : undefined,
+          },
+        )
       }
+      attributesBySpecifier.set(specifier, attributes)
+      importPosition.set(specifier, node)
+      if (attributes?.type === 'json') jsonSpecifiers.add(specifier)
+      specifiers.push(specifier)
     }
     const imports = resolveStaticImports(specifiers, realPath, externals, preserveExternals)
     for (const resolved of imports.values()) {
@@ -127,11 +150,36 @@ function collectModules(
       if (resolved.external?.startsWith('file:')) recordInput(inputs, fileURLToPath(resolved.external))
     }
     const deps: string[] = []
-    modules.set(id, { id, absPath: realPath, source, deps, imports, licenses: collectLicenses(ast) })
-    for (const resolved of imports.values()) {
+    modules.set(id, {
+      id, absPath: realPath, source, deps, imports, licenses: collectLicenses(ast),
+      asyncModule: Boolean(asyncPosition), asyncPosition, importMeta,
+    })
+    for (const [specifier, resolved] of imports) {
       if (!resolved.filename) continue
+      const expectJson = jsonSpecifiers.has(specifier)
+      const isJsonFile = path.extname(resolved.filename) === '.json'
+      if (expectJson && !isJsonFile) {
+        const start = importPosition.get(specifier)?.loc?.start
+        throw new CompileError(
+          `Import attribute { type: 'json' } on '${specifier}' requires a .json file, but it resolves to '${resolved.filename}'.`,
+          {
+            code: 'BUNDLE_ERROR', stage: 'bundle', filename: realPath,
+            line: start?.line, column: start ? start.column + 1 : undefined,
+          },
+        )
+      }
+      if (isJsonFile && !expectJson) {
+        const start = importPosition.get(specifier)?.loc?.start
+        throw new CompileError(
+          `JSON module '${specifier}' in '${realPath}' requires the import attribute { type: 'json' }.`,
+          {
+            code: 'UNSUPPORTED_FEATURE', stage: 'bundle', filename: realPath,
+            line: start?.line, column: start ? start.column + 1 : undefined,
+          },
+        )
+      }
       deps.push(path.relative(entryDir, resolved.filename))
-      visit(resolved.filename)
+      visit(resolved.filename, isJsonFile)
     }
   }
   visit(entryPath)
@@ -209,7 +257,7 @@ interface ExportBinding {
   source?: string
   namespace?: boolean
   identity: string
-  host?: { source: string; imported: string; namespace?: boolean }
+  host?: { source: string; imported: string; namespace?: boolean; attributes?: ImportAttributes }
 }
 
 type ModuleExports = Map<string, ExportBinding>
@@ -220,6 +268,151 @@ function exportName(node: types.Identifier | types.StringLiteral): string {
 
 function parseModule(source: string): types.File {
   return parser.parse(source, { sourceType: 'module' })
+}
+
+/** Read the attributes of one static import/export edge. Only JSON modules
+ * have a native loader in the supported target set; everything else is a
+ * positioned unsupported-feature diagnostic rather than a loader error. */
+function readImportAttributes(
+  node: types.ImportDeclaration | types.ExportAllDeclaration | types.ExportNamedDeclaration,
+  filename: string,
+): ImportAttributes | undefined {
+  const attributes = (node as unknown as { attributes?: types.ImportAttribute[] | null }).attributes
+    ?? (node as unknown as { assertions?: types.ImportAttribute[] | null }).assertions
+  if (!attributes?.length) return undefined
+  const result: ImportAttributes = {}
+  for (const attribute of attributes) {
+    const key = types.isIdentifier(attribute.key) ? attribute.key.name : attribute.key.value
+    const value = attribute.value.value
+    if (key !== 'type' || value !== 'json') {
+      const start = attribute.loc?.start
+      throw new CompileError(
+        `Unsupported import attribute ${key}=${JSON.stringify(value)} in '${filename}'; only { type: 'json' } is available.`,
+        {
+          code: 'UNSUPPORTED_FEATURE', stage: 'bundle', filename,
+          line: start?.line, column: start ? start.column + 1 : undefined,
+        },
+      )
+    }
+    result[key] = value
+  }
+  return result
+}
+
+/** Serialize a parsed JSON value without turning an own "__proto__" key into a
+ * prototype assignment. Computed keys keep every property an own data property. */
+function jsonLiteral(value: unknown): string {
+  if (value === null) return 'null'
+  if (typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value)
+  if (typeof value === 'number') {
+    if (Object.is(value, -0)) return '-0'
+    return JSON.stringify(value)
+  }
+  if (Array.isArray(value)) return `[${value.map(jsonLiteral).join(', ')}]`
+  const entries = Object.keys(value as object).map(key =>
+    `[${JSON.stringify(key)}]: ${jsonLiteral((value as Record<string, unknown>)[key])}`)
+  return entries.length ? `{ ${entries.join(', ')} }` : '{}'
+}
+
+/**
+ * Best-effort offset of the first JSON syntax error. V8's JSON.parse message
+ * includes a position only for some failures and the wording changes between
+ * Node versions, so the diagnostic must not depend on it.
+ */
+function jsonErrorOffset(text: string): number | undefined {
+  let index = 0
+  const fail = (): never => { throw index }
+  const skip = () => {
+    while (index < text.length && ' \t\n\r'.includes(text[index])) index += 1
+  }
+  const literal = (word: string) => {
+    if (text.slice(index, index + word.length) !== word) fail()
+    index += word.length
+  }
+  const string = () => {
+    if (text[index] !== '"') fail()
+    index += 1
+    while (index < text.length) {
+      const code = text.charCodeAt(index++)
+      if (code === 0x22) return
+      if (code === 0x5c) {
+        const escape = text[index++]
+        if (escape === 'u') {
+          for (let digit = 0; digit < 4; digit += 1) {
+            if (!/^[0-9a-fA-F]$/.test(text[index++] ?? '')) fail()
+          }
+        } else if (!escape || !'"\\/bfnrt'.includes(escape)) fail()
+      } else if (code < 0x20) fail()
+    }
+    fail()
+  }
+  const number = () => {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(text.slice(index))
+    if (!match) fail()
+    index += match[0].length
+  }
+  const value = (): void => {
+    skip()
+    const char = text[index]
+    if (char === '{') {
+      index += 1; skip()
+      if (text[index] === '}') { index += 1; return }
+      while (true) {
+        skip(); string(); skip()
+        if (text[index] !== ':') fail()
+        index += 1; value(); skip()
+        if (text[index] === '}') { index += 1; return }
+        if (text[index] !== ',') fail()
+        index += 1
+      }
+    } else if (char === '[') {
+      index += 1; skip()
+      if (text[index] === ']') { index += 1; return }
+      while (true) {
+        value(); skip()
+        if (text[index] === ']') { index += 1; return }
+        if (text[index] !== ',') fail()
+        index += 1
+      }
+    } else if (char === '"') {
+      string()
+    } else if (char === 't') {
+      literal('true')
+    } else if (char === 'f') {
+      literal('false')
+    } else if (char === 'n') {
+      literal('null')
+    } else {
+      number()
+    }
+  }
+  try {
+    value(); skip()
+    if (index !== text.length) fail()
+    return undefined
+  } catch (offset) {
+    return typeof offset === 'number' ? offset : 0
+  }
+}
+
+/** A JSON module has one default export: the parsed value. */
+function jsonModuleSource(realPath: string): string {
+  const text = fs.readFileSync(realPath, 'utf-8')
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    const reported = Number(/position (\d+)/.exec(message)?.[1])
+    const offset = Number.isInteger(reported) ? reported : jsonErrorOffset(text) ?? 0
+    const before = text.slice(0, offset).split('\n')
+    const line = before.length
+    const column = before[before.length - 1].length + 1
+    throw new CompileError(`Invalid JSON module '${realPath}': ${message}`, {
+      code: 'BUNDLE_ERROR', stage: 'bundle', filename: realPath, line, column,
+    })
+  }
+  return `export default ${jsonLiteral(value)}\n`
 }
 
 function dependencyId(specifier: string, moduleId: string, modules: Map<string, ModuleInfo>, entryDir: string): string {
@@ -235,17 +428,34 @@ function collectModuleExports(
   externals: Set<string>,
   entryDir: string,
   /** When provided, host star re-exports are collected for native linking. */
-  hostStars?: string[]
+  hostStars?: Array<{ source: string; attributes?: ImportAttributes }>
 ): Map<string, ModuleExports> {
   const records = new Map<string, { explicit: ModuleExports; imports: ModuleExports; stars: string[] }>()
+  const attributesById = new Map<string, Map<string, ImportAttributes | undefined>>()
+  const attributesOf = (id: string, source: string) => attributesById.get(id)?.get(source)
   const internal = (id: string, source: string) => Boolean(modules.get(id)!.imports!.get(source)?.filename)
   const from = (id: string, source: string, local: string, namespace = false): ExportBinding => {
     const external = modules.get(id)!.imports!.get(source)!.external
     return {
       source, local, namespace,
       identity: `${external ?? dependencyId(source, id, modules, entryDir)}:${namespace ? '*' : local}`,
-      host: external ? { source: external, imported: local, namespace } : undefined,
+      host: external
+        ? { source: external, imported: local, namespace, attributes: attributesOf(id, source) }
+        : undefined,
     }
+  }
+  for (const id of modules.keys()) {
+    const module = modules.get(id)!
+    if (!module.source) continue
+    const ast = parseModule(module.source)
+    const attributes = new Map<string, ImportAttributes | undefined>()
+    for (const node of ast.program.body) {
+      if (!(types.isImportDeclaration(node) || types.isExportAllDeclaration(node)
+        || types.isExportNamedDeclaration(node) && node.source)) continue
+      const specifier = node.source!.value
+      if (!attributes.has(specifier)) attributes.set(specifier, readImportAttributes(node, module.absPath))
+    }
+    attributesById.set(id, attributes)
   }
   for (const [id, module] of modules) {
     const ast = parseModule(module.source)
@@ -265,7 +475,9 @@ function collectModuleExports(
         if (!internal(id, node.source.value) && hostStars) {
           // The host links `export * from` itself, including ambiguity and
           // shadowing by this module's explicit exports.
-          if (!hostStars.includes(node.source.value)) hostStars.push(node.source.value)
+          if (!hostStars.some(star => star.source === node.source.value)) {
+            hostStars.push({ source: node.source.value, attributes: readImportAttributes(node, module.absPath) })
+          }
           continue
         }
         if (!internal(id, node.source.value)) {
@@ -373,7 +585,7 @@ function transformModule(
   exportsIdentifier: string,
   instantiateBeforeEvaluation = false,
   modules: Map<string, ModuleInfo>,
-  hostImports: Map<string, { index: number; names: Set<string> }>,
+  hostImports: Map<string, { index: number; names: Set<string>; attributes?: ImportAttributes }>,
   /** Original file name for a source map of the rewritten module, if wanted. */
   sourceFileName?: string,
   /** Read `import.meta` from the host module through the private bridge. */
@@ -382,6 +594,19 @@ function transformModule(
 ): { code: string; exportNames: string[]; map?: MappedCode['map'] } {
   const ast = parseModule(source)
   prepareImports?.(ast)
+  // Attributes belong to the source edge, not to the local binding: collect
+  // them before import declarations are removed. The same specifier may be
+  // re-exported through several declarations; the validator keeps them equal.
+  const sourceAttributes = new Map<string, ImportAttributes | undefined>()
+  for (const node of ast.program.body) {
+    if (!(types.isImportDeclaration(node) || types.isExportAllDeclaration(node)
+      || types.isExportNamedDeclaration(node) && node.source)) continue
+    const attributes = readImportAttributes(node, sourceFileName ?? moduleId)
+    const specifier = node.source!.value
+    if (!sourceAttributes.has(specifier)) sourceAttributes.set(specifier, attributes)
+    const external = modules.get(moduleId)?.imports?.get(specifier)?.external
+    if (external && !sourceAttributes.has(external)) sourceAttributes.set(external, attributes)
+  }
   let program: import('@babel/traverse').NodePath<types.Program>
   traverse(ast, { Program(p) { program = p; p.stop() } })
 
@@ -392,7 +617,10 @@ function transformModule(
       return types.memberExpression(types.identifier(registryIdentifier), types.stringLiteral(dependencyId(specifier, moduleId, modules, entryDir)), true)
     }
     const url = resolved.external!
-    if (!hostImports.has(url)) hostImports.set(url, { index: hostImports.size, names: new Set() })
+    if (!hostImports.has(url)) hostImports.set(url, {
+      index: hostImports.size, names: new Set(), attributes: sourceAttributes.get(url),
+    })
+    else if (!hostImports.get(url)!.attributes) hostImports.get(url)!.attributes = sourceAttributes.get(url)
     if (name !== undefined) hostImports.get(url)!.names.add(name)
     return types.memberExpression(
       types.memberExpression(types.identifier(notifyIdentifier), types.identifier('imports')),
@@ -925,6 +1153,10 @@ function transformCJSModule(
 export interface BundleResult {
   dynamicImports: string[]
   relativeImportMarker?: string
+  /** The entry graph suspends at top-level await. */
+  asyncModule?: boolean
+  /** The bundled entry reads `import.meta`; served by the output module. */
+  importMeta?: boolean
   /** The bundled source code (single string, no import/export) */
   code: string
   /** Export names from the entry module (for ESM output wrapping) */
@@ -963,6 +1195,52 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const entryId = path.relative(entryDir, absEntry)
   const { sorted: sortedIds, cyclic } = topoSort(modules, entryId, !isCJS)
 
+  // A module importing an async module is itself evaluated asynchronously
+  // (ECMA-262 InnerModuleEvaluation).
+  const asyncModules = new Set<string>()
+  if (!isCJS) {
+    for (const [id, mod] of modules) if (mod.asyncModule) asyncModules.add(id)
+    for (let grew = true; grew;) {
+      grew = false
+      for (const [id, mod] of modules) {
+        if (asyncModules.has(id)) continue
+        if (mod.deps.some(dep => asyncModules.has(dep))) {
+          asyncModules.add(id)
+          grew = true
+        }
+      }
+    }
+    if (cyclic && asyncModules.size) {
+      const owner = [...modules.values()].find(mod => mod.asyncPosition)
+      throw new CompileError(
+        'Top-level await in a cyclic bundled graph cannot preserve native async evaluation order; compile the graph per module instead.',
+        {
+          code: 'UNSUPPORTED_FEATURE', stage: 'bundle',
+          filename: owner?.absPath, line: owner?.asyncPosition?.line, column: owner?.asyncPosition?.column,
+        },
+      )
+    }
+  }
+
+  // The output file is one module: only the entry can honestly expose that
+  // identity. A dependency's import.meta must not silently become the entry's.
+  let importMeta = false
+  if (!isCJS) {
+    for (const [id, mod] of modules) {
+      if (!mod.importMeta) continue
+      if (id !== entryId) {
+        throw new CompileError(
+          `import.meta in inlined module '${mod.absPath}' cannot keep that module's own URL after bundling; compile the graph per module instead.`,
+          {
+            code: 'UNSUPPORTED_FEATURE', stage: 'bundle', filename: mod.absPath,
+            line: mod.importMeta.line, column: mod.importMeta.column,
+          },
+        )
+      }
+      importMeta = true
+    }
+  }
+
   const nativeOrder = isCJS ? [] : nativeDependencyOrder(modules, entryId, entryDir)
   const moduleExports = isCJS ? undefined : collectModuleExports(modules, sortedIds, externals, entryDir)
   const usedNames = new Set<string>()
@@ -981,20 +1259,22 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const exportsIdentifier = isCJS ? '__exports' : uniqueName('__exports')
   const relativeImportMarker = uniqueName('__scriptvmRelativeImport')
   const dynamicImports = new Set<string>()
-  const hostImports = new Map(nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]))
+  const hostImports = new Map<string, { index: number; names: Set<string>; attributes?: ImportAttributes }>(
+    nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]),
+  )
   const transform = (source: string, id: string, entry: string, external: Set<string>, dir: string, file: string) => {
     const sourceFileName = options.sourceMap ? file : undefined
     const prepare = (ast: types.File) => rebaseDynamicImports(
       ast, file, options.outputDir ?? path.dirname(absEntry), relativeImportMarker, dynamicImports,
       inputSet, options.preserveExternals ? externals : undefined)
     return isCJS ? transformCJSModule(source, id, entry, external, dir, sourceFileName, prepare)
-      : transformModule(source, id, entry, external, dir, moduleExports!.get(id)!, notifyIdentifier, registryIdentifier, exportsIdentifier, cyclic, modules, hostImports, sourceFileName, false, prepare)
+      : transformModule(source, id, entry, external, dir, moduleExports!.get(id)!, notifyIdentifier, registryIdentifier, exportsIdentifier, cyclic, modules, hostImports, sourceFileName, id === entryId && importMeta, prepare)
   }
   const notifyMetadata = () => isCJS ? { inputs: [...inputSet] } : {
     inputs: [...inputSet],
     notifyIdentifier,
     exportsIdentifier,
-    hostImports: [...hostImports].map(([source, item]) => ({ source, names: [...item.names] })),
+    hostImports: [...hostImports].map(([source, item]) => ({ source, names: [...item.names], attributes: item.attributes })),
     hostExports: [...moduleExports!.get(entryId)!].flatMap(([exported, binding]) => binding.host ? [{ exported, ...binding.host }] : []),
   }
 
@@ -1013,6 +1293,8 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const result = (entryExports: string[]): BundleResult => ({
     code: out.toString(), entryExports, ...notifyMetadata(),
     dynamicImports: [...dynamicImports], relativeImportMarker,
+    asyncModule: asyncModules.has(entryId),
+    importMeta,
     licenses: sortedIds.flatMap(id => modules.get(id)!.licenses),
     ...(options.sourceMap ? { map: out.toMap() } : {}),
   })
@@ -1059,6 +1341,10 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   line(`var ${registryIdentifier} = ${namespaceInit};`)
 
   let entryExports: string[] = []
+  const asyncPromiseVars = new Map<string, string>()
+  const pendingAsyncDeps = (id: string) => modules.get(id)!.deps
+    .filter(dep => asyncPromiseVars.has(dep))
+    .map(dep => asyncPromiseVars.get(dep)!)
 
   for (const id of sortedIds) {
     const mod = modules.get(id)!
@@ -1067,10 +1353,23 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
 
     if (isEntry) {
       entryExports = transformed.exportNames
+      const deps = pendingAsyncDeps(id)
+      if (deps.length) line(`await ${notifyIdentifier}.Promise.all([${deps.join(', ')}]);`)
       // Entry module: inject __exports var, then inline code
       line(`var ${exportsIdentifier} = ${namespaceInit};`)
       body(transformed)
       line(`${exportsIdentifier} = ${namespaceResult};`)
+    } else if (asyncModules.has(id)) {
+      const promiseVar = uniqueName('__vmAsync')
+      asyncPromiseVars.set(id, promiseVar)
+      const deps = pendingAsyncDeps(id)
+      line(`var ${promiseVar} = (async function() {`)
+      if (deps.length) line(`  await ${notifyIdentifier}.Promise.all([${deps.join(', ')}]);`)
+      line(`  var ${exportsIdentifier} = ${namespaceInit};`)
+      body(transformed)
+      line(`  return ${namespaceResult};`)
+      // Publish the namespace only after the module finished evaluating.
+      line(`})().then(function(value) { ${registryIdentifier}[${JSON.stringify(id)}] = value; return value; });`)
     } else {
       // Dependency module: wrap in IIFE, store in __m registry
       line(`${registryIdentifier}[${JSON.stringify(id)}] = (function() {`)
@@ -1089,7 +1388,7 @@ export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
   /** Local names are only used during compilation, not serialized in the bridge. */
   localExports: Map<string, string[]>
   /** Original specifiers re-exported with `export * from`, linked by the host. */
-  hostStarExports: string[]
+  hostStarExports: Array<{ source: string; attributes?: ImportAttributes }>
   /** Exports whose host binding exists before evaluation, as in native ESM. */
   functionExports: string[]
   varExports: string[]
@@ -1097,6 +1396,8 @@ export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
   importMeta: boolean
   /** Static `import.meta.hot` usages the host's HMR analysis must see. */
   hotMarkers: string[]
+  /** Module evaluation suspends at top-level await. */
+  asyncModule: boolean
 }
 
 /**
@@ -1112,14 +1413,36 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
   const entryId = path.relative(entryDir, absEntry)
   const ast = parseModule(source)
   validateResourceDeclarations(ast, filename)
+  let asyncModule = false
+  traverse(ast, {
+    AwaitExpression(p) {
+      if (!p.getFunctionParent()) asyncModule = true
+    },
+    ForOfStatement(p) {
+      if (p.node.await && !p.getFunctionParent()) asyncModule = true
+    },
+  })
   const imports = new Map<string, ResolvedImport>()
+  const attributesBySpecifier = new Map<string, ImportAttributes | undefined>()
   for (const node of ast.program.body) {
     if (types.isImportDeclaration(node) || types.isExportAllDeclaration(node)
       || types.isExportNamedDeclaration(node) && node.source) {
-      if (node.attributes?.length || node.assertions?.length) {
-        throw new Error(`Import attributes are not supported by compileModule in '${filename}'`)
-      }
+      // The wrapper restates the import natively, so the host loader receives
+      // the attribute unchanged; only unsupported loaders are rejected here.
+      const attributes = readImportAttributes(node, filename)
       const specifier = node.source!.value
+      if (attributesBySpecifier.has(specifier)
+        && attributesBySpecifier.get(specifier)?.type !== attributes?.type) {
+        const start = node.loc?.start
+        throw new CompileError(
+          `Import '${specifier}' is used both with and without { type: 'json' } in '${filename}'.`,
+          {
+            code: 'BUNDLE_ERROR', stage: 'bundle', filename,
+            line: start?.line, column: start ? start.column + 1 : undefined,
+          },
+        )
+      }
+      attributesBySpecifier.set(specifier, attributes)
       if (!imports.has(specifier)) imports.set(specifier, { external: specifier })
     }
   }
@@ -1165,7 +1488,7 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
   if (plainHot >= 0 && hotMarkers.length > 1) hotMarkers.splice(plainHot, 1)
 
   const nativeOrder = nativeDependencyOrder(modules, entryId, entryDir)
-  const hostStarExports: string[] = []
+  const hostStarExports: Array<{ source: string; attributes?: ImportAttributes }> = []
   const exports = collectModuleExports(modules, [entryId], new Set(), entryDir, hostStarExports).get(entryId)!
 
   // Host bindings that native ESM initializes during instantiation.
@@ -1194,7 +1517,9 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
   const registryIdentifier = uniqueName('__m')
   const exportsIdentifier = uniqueName('__exports')
   const instanceIdentifier = uniqueName('__moduleInstance')
-  const hostImports = new Map(nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]))
+  const hostImports = new Map<string, { index: number; names: Set<string>; attributes?: ImportAttributes }>(
+    nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]),
+  )
   const transformed = transformModule(source, entryId, entryId, new Set(), entryDir, exports, notifyIdentifier,
     registryIdentifier, exportsIdentifier, true, modules, hostImports, sourceMap ? filename : undefined, true)
   const namespaceInit = `${notifyIdentifier}.Object.create(null)`
@@ -1203,7 +1528,7 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
   const out = new MappedConcat()
   out.add([
     '"use strict";',
-    `var ${instanceIdentifier} = (function*() {`,
+    `var ${instanceIdentifier} = (${asyncModule ? 'async ' : ''}function*() {`,
     `  var ${exportsIdentifier} = ${namespaceInit};`, '',
   ].join('\n'))
   out.addMapped(transformed)
@@ -1211,7 +1536,14 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
     '', '})();',
     `var ${exportsIdentifier} = {`,
     `  namespace: ${notifyIdentifier}.namespace(${instanceIdentifier}.next().value),`,
-    `  evaluate: function() { return ${instanceIdentifier}.next().value; }`,
+    asyncModule
+      ? [
+        '  evaluate: {',
+        `    next: function(value) { return ${instanceIdentifier}.next(value).value; },`,
+        `    throw: function(error) { return ${instanceIdentifier}.throw(error).value; }`,
+        '  }',
+      ].join('\n')
+      : `  evaluate: function() { return ${instanceIdentifier}.next().value; }`,
     '};',
   ].join('\n'))
   // Anonymous default declarations receive a generated local during rewriting.
@@ -1229,7 +1561,7 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
     entryExports: [...exports.keys()],
     notifyIdentifier,
     exportsIdentifier,
-    hostImports: [...hostImports].map(([url, item]) => ({ source: url, names: [...item.names] })),
+    hostImports: [...hostImports].map(([url, item]) => ({ source: url, names: [...item.names], attributes: item.attributes })),
     hostExports: [...exports].flatMap(([exported, binding]) => binding.host ? [{ exported, ...binding.host }] : []),
     hostStarExports,
     functionExports,
@@ -1237,11 +1569,15 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
     dynamicImports,
     importMeta,
     hotMarkers,
+    asyncModule,
   }
 }
 
 /**
- * Check if source code contains import/export syntax.
+ * Check if source code contains module-only syntax: import/export declarations
+ * or `import.meta`. The latter needs the host module wrapper to carry the
+ * output module's identity, so it selects ESM and bundling just like a static
+ * import would.
  */
 export function hasModuleSyntax(source: string): boolean {
   try {
@@ -1255,6 +1591,9 @@ export function hasModuleSyntax(source: string): boolean {
       ExportDefaultDeclaration() { found = true },
       ExportNamedDeclaration() { found = true },
       ExportAllDeclaration() { found = true },
+      MetaProperty(path) {
+        if (path.node.meta.name === 'import') found = true
+      },
       noScope: true,
     })
     return found

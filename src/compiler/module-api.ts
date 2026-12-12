@@ -73,6 +73,9 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     hostExports: linked.hostExports,
     hostStarExports: linked.hostStarExports,
     stageModule: file => stageModuleEvaluation(file, linked),
+    liftModuleAwait: linked.asyncModule
+      ? { instance: linked.instanceIdentifier, bridge: linked.notifyIdentifier }
+      : undefined,
     sourceMap: options.sourcemap ? { inputMap: linked.map } : undefined,
     sharedRuntime: options.sharedRuntime ? { specifier: options.runtimeImport! } : undefined,
     hostModule: { dynamicImports: linked.dynamicImports, importMeta: linked.importMeta, hotMarkers: linked.hotMarkers },

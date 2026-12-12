@@ -106,7 +106,7 @@ const { code } = compileModule(
 
 原生模块与虚拟化模块形成循环时，回调能在每个导出完成初始化后立即读取其值。提前读取 `let`、`const` 或 `class` 会抛出 `ReferenceError`，`var` 的初始值为 `undefined`。普通函数声明可以在模块求值前取得或调用，初始化前后保持同一函数身份。提前读取函数元数据和异步函数、生成器的边界见[兼容性矩阵](docs/compatibility.md)。
 
-选项包括 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap`、`stripMetadata`、`aiNotice` 和 `externalizeAll: true`。宿主提供 `import.meta`，包括 `url`、`resolve` 和热更新钩子。字面量动态导入保留为打包器可分析的原生语法，各模块独立向宿主加载器转发动态导入参数。暂不支持静态导入属性和顶层 `await`。
+选项包括 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap`、`stripMetadata`、`aiNotice` 和 `externalizeAll: true`。宿主提供 `import.meta`，包括 `url`、`resolve` 和热更新钩子。字面量动态导入保留为打包器可分析的原生语法，各模块独立向宿主加载器转发动态导入参数。静态导入保留导入属性：只接受 `{ type: 'json' }`，JSON 模块在编译期解析并打包为默认导出。模块顶层 `await` 与顶层 `for await...of` 通过宿主包装器挂起求值，保持导出发布、拒绝传播和微任务顺序；CommonJS 和 IIFE 输出会拒绝这些语法。
 
 默认情况下每个产物各自内嵌一份解释器。同一构建中的模块也可以共享一份解释器：
 

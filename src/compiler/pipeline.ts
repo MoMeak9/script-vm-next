@@ -61,6 +61,7 @@ export default function compile(
   let inputMap: BundleResult['map']
   let licenses: string[] | undefined
   let relativeImportMarker: string | undefined
+  let moduleAsync = false
   const hostModule: ProgramArtifact['hostModule'] = { dynamicImports: [], importMeta: false, hotMarkers: [] }
 
   if (shouldBundle && (
@@ -86,12 +87,14 @@ export default function compile(
     licenses = bundled.licenses
     relativeImportMarker = bundled.relativeImportMarker
     hostModule.dynamicImports = bundled.dynamicImports
+    hostModule.importMeta = Boolean(bundled.importMeta)
+    moduleAsync = Boolean(bundled.asyncModule)
   }
 
   const output = compileProgram(codeToCompile, {
     filename: sourceFile, format, debug: options.debug, runtime,
     exportNames, exportsIdentifier, notifyIdentifier, hostImports, hostExports, licenses,
-    hostModule, relativeImportMarker,
+    hostModule, relativeImportMarker, moduleAsync,
     prepareImports: relativeImportMarker ? undefined : file => {
       const literals = new Set<string>()
       rebaseDynamicImports(file, entryPath, outputDir, '@script-vm/intrinsic/RelativeSpecifier', literals,

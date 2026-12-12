@@ -2,9 +2,16 @@ import { JS_PREAMBLE } from './constants'
 import { generateRuntimeSource } from './runtime-gen'
 import { serializeArtifact } from './artifact-serialization'
 import { analyzeRuntimeRequirements } from './runtime-requirements'
-import type { ProgramArtifact, RuntimeMode } from './types'
+import type { ImportAttributes, ProgramArtifact, RuntimeMode } from './types'
 
-function wrapAsESM(invocation: string, exportNames: string[]): string {
+function attributeText(attributes?: ImportAttributes): string {
+  if (!attributes) return ''
+  const entries = Object.entries(attributes)
+  if (!entries.length) return ''
+  return ` with { ${entries.map(([key, value]) => `${JSON.stringify(key)}: ${JSON.stringify(value)}`).join(', ')} }`
+}
+
+function wrapAsESM(invocation: string, exportNames: string[], asyncEntry: boolean): string {
   const names = [...new Set(exportNames)]
   const lines = names.map((_, index) => `let __vm_export_${index};`)
   lines.push('var __vm_result;')
@@ -14,7 +21,7 @@ function wrapAsESM(invocation: string, exportNames: string[]): string {
     lines.push(`    __vm_export_${index} = __vm_result[${JSON.stringify(name)}];`)
   }
   lines.push('  }', '  return value;', '}')
-  lines.push(`__vm_result = ${invocation};`, '__vm_sync();')
+  lines.push(`__vm_result = ${asyncEntry ? 'await ' : ''}${invocation};`, '__vm_sync();')
   for (const [index, name] of names.entries()) {
     // String export names also cover reserved words and arbitrary aliases.
     lines.push(`export { __vm_export_${index} as ${JSON.stringify(name)} };`)
@@ -37,6 +44,7 @@ function wrapAsInstanceESM(
     for (const name of group) primary.set(name, group[0])
   }
   const lines = ['var __vm_result, __vm_instance, __vm_ready = 0;']
+  if (instance.awaitable) lines.push('function __vm_AwaitRecord(value) { this.value = value }')
   if (linkedFunctions.length) {
     // Keep the function captured by a cyclic importer identical to the one
     // seen inside the VM. Reassigning the export must not retarget old calls.
@@ -78,10 +86,36 @@ function wrapAsInstanceESM(
       `  return new.target ? ${construct}(${target}, arguments, new.target) : ${apply}(${target}, this, arguments);`, '}')
   }
   lines.push('__vm_instantiate();')
-  for (const [index, [name]] of lexicalExports.entries()) {
-    lines.push(`let ${binding(name)} = __vm_instance.evaluate();`, `__vm_ready = ${index + 1};`)
+  if (instance.awaitable) {
+    // A top-level await yields a marker; settle it and resume synchronously in
+    // the same job, so the next native export declaration is published before
+    // any user microtask can observe it.
+    const advance = () => [
+      'var __vm_pending = __vm_instance.evaluate.next();',
+      'while (__vm_pending instanceof __vm_AwaitRecord) {',
+      '  var __vm_value, __vm_threw = false, __vm_error;',
+      '  try { __vm_value = await __vm_pending.value; }',
+      '  catch (error) { __vm_threw = true; __vm_error = error; }',
+      '  __vm_pending = __vm_threw ? __vm_instance.evaluate.throw(__vm_error) : __vm_instance.evaluate.next(__vm_value);',
+      '}',
+    ]
+    for (const [index, [name]] of lexicalExports.entries()) {
+      lines.push(...advance(), `let ${binding(name)} = __vm_pending;`, `__vm_ready = ${index + 1};`)
+    }
+    if (lexicalExports.length) lines.push('__vm_pending = __vm_instance.evaluate.next();')
+    else lines.push('var __vm_pending = __vm_instance.evaluate.next();')
+    lines.push('while (__vm_pending instanceof __vm_AwaitRecord) {',
+      '  var __vm_value, __vm_threw = false, __vm_error;',
+      '  try { __vm_value = await __vm_pending.value; }',
+      '  catch (error) { __vm_threw = true; __vm_error = error; }',
+      '  __vm_pending = __vm_threw ? __vm_instance.evaluate.throw(__vm_error) : __vm_instance.evaluate.next(__vm_value);',
+      '}')
+  } else {
+    for (const [index, [name]] of lexicalExports.entries()) {
+      lines.push(`let ${binding(name)} = __vm_instance.evaluate();`, `__vm_ready = ${index + 1};`)
+    }
+    lines.push('__vm_instance.evaluate();')
   }
-  lines.push('__vm_instance.evaluate();')
   for (const name of exportNames) {
     lines.push(`export { ${binding(primary.get(name) ?? name)} as ${JSON.stringify(name)} };`)
   }
@@ -145,6 +179,7 @@ export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode
     ? `var __vm_bridge = function(value) { return __vm_notify(value); };
 ${artifact.moduleInstance?.linkedFunctions.length ? '__vm_bridge.link = __vm_link;' : ''}
 __vm_bridge.Object = Object;
+__vm_bridge.Promise = Promise;
 __vm_bridge.Proxy = Proxy;
 __vm_bridge.TypeError = TypeError;
 // Module namespace exotic objects (ECMA-262): sorted export names plus
@@ -186,6 +221,7 @@ __vm_bridge.namespace = (function(Object, Proxy, Reflect, toStringTag) {
   };
 })(Object, Proxy, Reflect, Symbol.toStringTag);
 __vm_bridge.meta = ${artifact.hostModule?.importMeta ? 'import.meta' : 'undefined'};
+${artifact.moduleInstance?.awaitable ? '__vm_bridge.await = function(value) { return new __vm_AwaitRecord(value); };' : ''}
 __vm_bridge.imports = [${(artifact.hostImports ?? []).map((_, index) => `__vm_import_${index}`).join(', ')}];
 var __vm_hasGlobal = Reflect.has, __vm_getGlobal = Reflect.get, __vm_ReferenceError = ReferenceError;
 __vm_bridge.getGlobal = function(name, allowMissing) {
@@ -214,22 +250,24 @@ return __scriptvmRun(${metadata}, __vm_scope${dynamicImportFunction(artifact)});
     const runtimeImport = artifact.sharedRuntime
       ? [`import { __scriptvmRun as __vm_runtime_run, __scriptvmCapabilities as __vm_runtime_capabilities } from ${JSON.stringify(artifact.sharedRuntime.specifier)};`]
       : []
-    const imports = (artifact.hostImports ?? []).flatMap(({ source, names }, index) => [
-      `import * as __vm_import_${index} from ${JSON.stringify(source)};`,
+    const imports = (artifact.hostImports ?? []).flatMap(({ source, names, attributes }, index) => [
+      `import * as __vm_import_${index} from ${JSON.stringify(source)}${attributeText(attributes)};`,
       // Namespace property reads alone do not validate missing named exports.
       // Native import declarations preserve the link-time SyntaxError contract.
-      ...names.map((name, position) => `import { ${JSON.stringify(name)} as __vm_check_${index}_${position} } from ${JSON.stringify(source)};`),
+      ...names.map((name, position) =>
+        `import { ${JSON.stringify(name)} as __vm_check_${index}_${position} } from ${JSON.stringify(source)}${attributeText(attributes)};`),
     ])
     const hostExports = artifact.hostExports ?? []
     const delegated = new Set(hostExports.map(item => item.exported))
-    const forwards = hostExports.map(({ exported, source, imported, namespace }) => namespace
-      ? `export * as ${JSON.stringify(exported)} from ${JSON.stringify(source)};`
-      : `export { ${JSON.stringify(imported)} as ${JSON.stringify(exported)} } from ${JSON.stringify(source)};`)
-    const stars = (artifact.hostStarExports ?? []).map(source => `export * from ${JSON.stringify(source)};`)
+    const forwards = hostExports.map(({ exported, source, imported, namespace, attributes }) => namespace
+      ? `export * as ${JSON.stringify(exported)} from ${JSON.stringify(source)}${attributeText(attributes)};`
+      : `export { ${JSON.stringify(imported)} as ${JSON.stringify(exported)} } from ${JSON.stringify(source)}${attributeText(attributes)};`)
+    const stars = (artifact.hostStarExports ?? []).map(({ source, attributes }) =>
+      `export * from ${JSON.stringify(source)}${attributeText(attributes)};`)
     const local = artifact.exportNames.filter(name => !delegated.has(name))
     const body = artifact.moduleInstance
       ? wrapAsInstanceESM(invocation, local, artifact.moduleInstance)
-      : wrapAsESM(invocation, local)
+      : wrapAsESM(invocation, local, Boolean(artifact.functions[artifact.entryFunctionId]?.async))
     // Never executed: lets host HMR analysis see this module's import.meta.hot use.
     const hot = (artifact.hostModule?.hotMarkers ?? []).map(marker => `if (false) { ${marker}; }`)
     return [...runtimeImport, ...imports, ...forwards, ...stars, body, ...hot].join('\n')

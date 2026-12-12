@@ -106,7 +106,7 @@ const { code } = compileModule(
 
 In a native/VM cycle, callbacks see each export as it initializes. Reading an uninitialized `let`, `const` or `class` throws `ReferenceError`. A `var` starts at `undefined`. An exported ordinary function can be captured or called before evaluation and keeps its identity across initialization. The [compatibility matrix](docs/compatibility.md) describes early reflection and async/generator limits.
 
-Options include `filename`, `runtime: 'auto' | 'full'`, `debug`, `sourcemap`, `stripMetadata`, `aiNotice` and `externalizeAll: true`. The host supplies `import.meta` (including `url`, `resolve` and HMR hooks). Literal dynamic imports remain visible to bundlers. Each module passes dynamic import options to its own host loader. Static import attributes and top-level `await` remain unsupported.
+Options include `filename`, `runtime: 'auto' | 'full'`, `debug`, `sourcemap`, `stripMetadata`, `aiNotice` and `externalizeAll: true`. The host supplies `import.meta` (including `url`, `resolve` and HMR hooks). Literal dynamic imports remain visible to bundlers. Each module passes dynamic import options to its own host loader. Static imports keep their import attributes: only `{ type: 'json' }` is accepted, and JSON modules are parsed and bundled with their default export. Module-level `await` and top-level `for await...of` suspend evaluation through the host wrapper, preserving export publication, rejection propagation and microtask order; CommonJS and IIFE output reject them.
 
 By default each result embeds its own interpreter. Modules compiled for one build can instead share a single interpreter:
 

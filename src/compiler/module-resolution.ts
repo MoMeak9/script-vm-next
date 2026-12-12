@@ -92,11 +92,17 @@ export function resolveStaticImports(
       throw new Error(`Cannot resolve module '${specifier}' from '${importer}': '${filename}' is not a file`)
     }
     const extension = path.extname(filename)
-    if (!['.js', '.mjs', '.cjs', '.ts', ''].includes(extension)) {
-      throw new Error(`Unsupported static module loader for '${specifier}' in '${importer}': '${extension}' requires a loader; only JavaScript modules are supported`)
+    if (!['.js', '.mjs', '.cjs', '.ts', '.json', ''].includes(extension)) {
+      throw new Error(`Unsupported static module loader for '${specifier}' in '${importer}': '${extension}' requires a loader; only JavaScript modules and JSON modules with { type: 'json' } are supported`)
     }
     const canonical = fs.realpathSync(filename)
-    if (externals.has(specifier) || isCommonJS(canonical)) {
+    if (externals.has(specifier)) {
+      resolved.set(specifier, { external: pathToFileURL(canonical).href })
+    } else if (extension === '.json') {
+      // The importer must also carry { type: 'json' }; collectModules reports
+      // that at the import site instead of here.
+      resolved.set(specifier, { filename: canonical })
+    } else if (isCommonJS(canonical)) {
       resolved.set(specifier, { external: pathToFileURL(canonical).href })
     } else {
       resolved.set(specifier, { filename: canonical })
