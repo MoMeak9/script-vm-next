@@ -22,44 +22,68 @@ function wrapAsESM(invocation: string, exportNames: string[]): string {
   return lines.join('\n')
 }
 
-/**
- * ESM wrapper for the module instance protocol. Native ESM initializes function
- * declarations (and `var` as undefined) during instantiation, before any module
- * in a cycle evaluates. Exported functions start as hoisted trampolines that
- * instantiate the VM on first use and are then rebound to the VM functions;
- * lexical exports stay in their temporal dead zone until evaluation.
- */
+/** Native declarations run in lockstep with the VM generator. A callback can
+ * therefore read an earlier export while a later one is still in its TDZ. */
 function wrapAsInstanceESM(
   invocation: string, exportNames: string[], instance: NonNullable<ProgramArtifact['moduleInstance']>,
 ): string {
-  const names = [...new Set(exportNames)]
-  const functions = new Set(instance.functionExports)
-  const vars = new Set(instance.varExports)
-  const binding = (index: number) => `__vm_export_${index}`
+  const { functionExports, varExports, lexicalExports, linkedFunctions } = instance
+  const bindings = new Map(exportNames.map((name, i) => [name, `__vm_export_${i}`]))
+  const binding = (name: string) => bindings.get(name)!
+  const functionSlots = new Map(linkedFunctions.map(([name], index) => [name, index]))
   const read = (name: string) => `__vm_result[${JSON.stringify(name)}]`
-  const lines = ['var __vm_result, __vm_instance, __vm_evaluated;']
+  const primary = new Map<string, string>()
+  for (const group of [...lexicalExports, ...linkedFunctions]) {
+    for (const name of group) primary.set(name, group[0])
+  }
+  const lines = ['var __vm_result, __vm_instance, __vm_ready = 0;']
+  if (linkedFunctions.length) {
+    // Keep the function captured by a cyclic importer identical to the one
+    // seen inside the VM. Reassigning the export must not retarget old calls.
+    lines.push('var __vm_implementations, __vm_wrappers, __vm_apply, __vm_construct;',
+      'function __vm_link(index, impl) {',
+      '  var fn = __vm_wrappers[index];',
+      '  __vm_implementations[index] = impl;',
+      "  Object.defineProperty(fn, 'name', { value: impl.name, configurable: true });",
+      "  Object.defineProperty(fn, 'length', { value: impl.length, configurable: true });",
+      '  return fn;',
+      '}')
+  }
   lines.push('function __vm_instantiate() {', '  if (__vm_instance) return;')
+  if (linkedFunctions.length) {
+    lines.push('  __vm_implementations = Object.create(null);',
+      `  __vm_wrappers = [${linkedFunctions.map(([name]) => binding(name)).join(', ')}];`,
+      '  __vm_apply = Reflect.apply; __vm_construct = Reflect.construct;')
+  }
   lines.push(`  __vm_instance = ${invocation};`, '  __vm_result = __vm_instance.namespace;')
-  for (const [index, name] of names.entries()) {
-    if (functions.has(name)) lines.push(`  ${binding(index)} = ${read(name)};`)
+  if (linkedFunctions.length) lines.push('  __vm_wrappers = undefined;')
+  const hoisted = [...varExports, ...functionExports.filter(name => !primary.has(name))]
+  for (const name of hoisted) lines.push(`  ${binding(name)} = ${read(name)};`)
+  lines.push('}', 'function __vm_sync(value) {', '  if (__vm_result) {')
+  for (const name of [...hoisted, ...linkedFunctions.map(group => group[0])]) {
+    lines.push(`    ${binding(name)} = ${read(name)};`)
   }
-  lines.push('}')
-  lines.push('function __vm_sync(value) {', '  if (__vm_evaluated) {')
-  for (const [index, name] of names.entries()) lines.push(`    ${binding(index)} = ${read(name)};`)
+  for (const [index, [name]] of lexicalExports.entries()) {
+    lines.push(`    if (__vm_ready > ${index}) ${binding(name)} = ${read(name)};`)
+  }
   lines.push('  }', '  return value;', '}')
-  for (const [index, name] of names.entries()) {
-    if (functions.has(name)) {
-      // Only reachable before instantiation; afterwards the binding holds the
-      // VM function itself, so identity matches after the first call.
-      lines.push(`function ${binding(index)}() {`, '  __vm_instantiate();',
-        `  return new.target ? Reflect.construct(${binding(index)}, arguments, new.target) : Reflect.apply(${binding(index)}, this, arguments);`, '}')
-    } else {
-      lines.push(`${vars.has(name) ? 'var' : 'let'} ${binding(index)};`)
-    }
+  for (const name of varExports) lines.push(`var ${binding(name)};`)
+  for (const name of functionExports) {
+    if (primary.has(name) && primary.get(name) !== name) continue
+    const slot = functionSlots.get(name)
+    const target = slot === undefined ? binding(name) : `__vm_implementations[${slot}]`
+    const apply = linkedFunctions.length ? '__vm_apply' : 'Reflect.apply'
+    const construct = linkedFunctions.length ? '__vm_construct' : 'Reflect.construct'
+    lines.push(`function ${binding(name)}() {`, '  __vm_instantiate();',
+      `  return new.target ? ${construct}(${target}, arguments, new.target) : ${apply}(${target}, this, arguments);`, '}')
   }
-  lines.push('__vm_instantiate();', '__vm_instance.evaluate();', '__vm_evaluated = true;', '__vm_sync();')
-  for (const [index, name] of names.entries()) {
-    lines.push(`export { ${binding(index)} as ${JSON.stringify(name)} };`)
+  lines.push('__vm_instantiate();')
+  for (const [index, [name]] of lexicalExports.entries()) {
+    lines.push(`let ${binding(name)} = __vm_instance.evaluate();`, `__vm_ready = ${index + 1};`)
+  }
+  lines.push('__vm_instance.evaluate();')
+  for (const name of exportNames) {
+    lines.push(`export { ${binding(primary.get(name) ?? name)} as ${JSON.stringify(name)} };`)
   }
   return lines.join('\n')
 }
@@ -111,6 +135,7 @@ export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode
   // allowing two separately compiled modules to overwrite each other's hook.
   const scope = artifact.notifyIdentifier
     ? `var __vm_bridge = function(value) { return __vm_notify(value); };
+${artifact.moduleInstance?.linkedFunctions.length ? '__vm_bridge.link = __vm_link;' : ''}
 __vm_bridge.Object = Object;
 __vm_bridge.Proxy = Proxy;
 __vm_bridge.TypeError = TypeError;

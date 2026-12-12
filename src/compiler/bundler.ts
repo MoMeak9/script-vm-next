@@ -1072,6 +1072,9 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
 }
 
 export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
+  instanceIdentifier: string
+  /** Local names are only used during compilation, not serialized in the bridge. */
+  localExports: Map<string, string[]>
   /** Original specifiers re-exported with `export * from`, linked by the host. */
   hostStarExports: string[]
   /** Exports whose host binding exists before evaluation, as in native ESM. */
@@ -1197,10 +1200,18 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
     '', '})();',
     `var ${exportsIdentifier} = {`,
     `  namespace: ${notifyIdentifier}.namespace(${instanceIdentifier}.next().value),`,
-    `  evaluate: function() { ${instanceIdentifier}.next(); }`,
+    `  evaluate: function() { return ${instanceIdentifier}.next().value; }`,
     '};',
   ].join('\n'))
+  // Anonymous default declarations receive a generated local during rewriting.
+  const localExports = new Map<string, string[]>()
+  for (const [name, binding] of exports) {
+    if (binding.source) continue
+    if (!localExports.has(binding.local)) localExports.set(binding.local, [])
+    localExports.get(binding.local)!.push(name)
+  }
   return {
+    instanceIdentifier, localExports,
     code: out.toString(),
     ...(sourceMap ? { map: out.toMap() } : {}),
     licenses,
