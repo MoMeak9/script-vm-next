@@ -184,3 +184,107 @@ describe('nested front-end transformations (#61)', () => {
   })
 })
 
+describe('expression references and names (#62)', () => {
+  it('deletes the final reference without reading it and short-circuits computed keys', () => {
+    expectEquivalent(`
+      let n = 0;
+      const log = [];
+      const o = new Proxy({ x: 1 }, {
+        get() { throw new Error('must not read x'); },
+        deleteProperty(target, key) { log.push(key); return Reflect.deleteProperty(target, key); }
+      });
+      const key = () => (++n, 'x');
+      const empty = null;
+      const out = [delete o?.[key()], 'x' in o, delete empty?.[key()], delete ({ o })?.o.x, n];
+      try { delete (empty?.x).y; } catch (e) { out.push(e.name); }
+      globalThis.__result = [log, out];
+    `)
+  })
+
+  it('preserves strict and sloppy delete results on non-configurable properties', () => {
+    expectEquivalent(`
+      const o = Object.freeze({ x: 1 });
+      function strictDelete() { 'use strict'; return delete o?.x; }
+      const out = [delete (o?.x)];
+      try { strictDelete(); } catch (e) { out.push(e.name); }
+      globalThis.__result = [o.x, out];
+    `)
+  })
+
+  it('ignores call, apply and undefined bindings and respects grouping', () => {
+    expectEquivalent(`
+      function run(undefined) {
+        function f(v) { 'use strict'; return [this === o, this === void 0, v]; }
+        f.call = f.apply = () => 9;
+        const o = { f }, empty = null;
+        let n = 0;
+        const out = [o.f?.(1), o?.f?.(...[2]), o?.f(...[3]), (o?.f)(4), f?.(...[5]),
+          empty?.f(++n), empty?.[n++], o?.f?.(6)?.map?.(x => x)];
+        try { (empty?.f)(++n); } catch (e) { out.push(e.name); }
+        return [out, n];
+      }
+      globalThis.__result = run(7);
+    `)
+  })
+
+  it('retains optional receivers for super, private members and longer with chains', () => {
+    expectEquivalent(`
+      class Base { getX() { return this.x; } }
+      class C extends Base {
+        #f() { return this.x; }
+        read() { return [super.getX?.(), this.#f?.(), this?.#f(...[])]; }
+      }
+      const c = new C(); c.x = 42;
+      const values = c.read();
+      with ({ f() { return this; }, x: 7 }) values.push(f?.().x);
+      globalThis.__result = values;
+    `)
+  })
+
+  it('keeps spread evaluation and throwing arguments through optional calls', () => {
+    expectEquivalent(`
+      const log = [];
+      const target = { get f() { log.push('get'); return function(...args) {
+        log.push('call', this === target, ...args);
+      }; } };
+      const base = () => (log.push('base'), target);
+      const key = () => (log.push('key'), 'f');
+      const iterable = { *[Symbol.iterator]() { log.push('start'); yield 1; log.push('end'); } };
+      const fail = () => { log.push('throw'); throw new RangeError(); };
+      try { base()?.[key()]?.(...[...iterable], fail(), ...iterable); }
+      catch (e) { log.push(e.name); }
+      globalThis.__result = log;
+    `)
+  })
+
+  it('uses the captured BigInt intrinsic despite shadowing, TDZ and subsequent global writes', () => {
+    expectEquivalent(`
+      const values = [1n, 0x2an, 0b101n, 0o77n, 1_000_000n];
+      const BigInt = () => 0;
+      globalThis.BigInt = BigInt;
+      const { 0xAn: item } = { 10n: 42 };
+      values.push(((BigInt) => 123n)(BigInt), 4n, item, ({ 0xAn: () => 0 })[10].name);
+      globalThis.__result = values;
+    `)
+  })
+
+  it('reports missing host BigInt only when a literal is executed', () => {
+    const run = (source: string) => vm.runInNewContext(compileSource(source).code, { BigInt: undefined })
+    expect(() => run('if (false) { 1n; }')).not.toThrow()
+    expect(() => run('1n;')).toThrow(/BigInt literals require host BigInt support/)
+  })
+
+  it('performs NamedEvaluation only on applicable logical assignment targets', () => {
+    expectEquivalent(`
+      let f, g = 0, h = true, z, retained = 1, skipped = false, calls = 0;
+      const obj = {};
+      f ??= () => {};
+      g ||= function() {};
+      h &&= class {};
+      (z) ??= () => {};
+      obj.fn ||= () => {};
+      retained ??= ++calls; retained ||= ++calls; skipped &&= ++calls;
+      globalThis.__result = [f.name, g.name, h.name, z.name, obj.fn.name, calls];
+    `)
+  })
+})

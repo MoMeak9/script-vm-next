@@ -43,6 +43,7 @@ function __scriptvmRun(metadata, globalObject) {
   var intrinsicObjectSetPrototypeOf = Object.setPrototypeOf;
   var intrinsicWeakMap = WeakMap;
   var intrinsicWeakSet = WeakSet;
+  var intrinsicBigInt = globalObject.BigInt;
   var intrinsicTypeError = TypeError;
   var intrinsicReferenceError = ReferenceError;
   var intrinsicSyntaxError = SyntaxError;
@@ -147,6 +148,9 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       case '@script-vm/intrinsic/Object': return compilerObject;
       case '@script-vm/intrinsic/WeakMap': return intrinsicWeakMap;
       case '@script-vm/intrinsic/WeakSet': return intrinsicWeakSet;
+      case '@script-vm/intrinsic/BigInt':
+        if (typeof intrinsicBigInt !== 'function') throw new intrinsicTypeError('BigInt literals require host BigInt support');
+        return intrinsicBigInt;
       case '@script-vm/intrinsic/TypeError': return intrinsicTypeError;
       case '@script-vm/intrinsic/ReferenceError': return intrinsicReferenceError;
       case '@script-vm/intrinsic/Reflect': return compilerReflect;

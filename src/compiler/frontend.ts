@@ -1208,196 +1208,118 @@ function atSource<T extends t.Node>(replacement: T, source: t.Node): T {
   replacement.loc = source.loc
   return replacement
 }
-type OptionalChainSegment =
-  | { type: 'member'; optional: boolean; computed: boolean; property: t.Expression | t.Identifier }
-  | { type: 'call'; optional: boolean; args: (t.Expression | t.SpreadElement)[] }
 
-type OptionalChainState =
-  | { type: 'value'; expr: t.Expression }
-  | { type: 'member'; object: t.Expression; property: t.Expression | t.Identifier; computed: boolean }
+type ChainNode = t.OptionalMemberExpression | t.OptionalCallExpression
+type CallArgs = (t.Expression | t.SpreadElement)[]
 
-function isOptionalChainRoot(path: any): boolean {
-  const parent = path.parentPath
-  if (!parent) return true
-  if ((parent.isOptionalMemberExpression() || parent.isMemberExpression()) && parent.node.object === path.node) {
-    return false
-  }
-  if ((parent.isOptionalCallExpression() || parent.isCallExpression()) && parent.node.callee === path.node) {
-    return false
-  }
-  return true
+function isChain(node: t.Node): node is ChainNode {
+  return t.isOptionalMemberExpression(node) || t.isOptionalCallExpression(node)
 }
 
-function extractOptionalChain(node: t.Expression): { base: t.Expression; segments: OptionalChainSegment[] } {
-  if (t.isOptionalMemberExpression(node) || t.isMemberExpression(node)) {
-    const chain = extractOptionalChain(node.object as t.Expression)
-    chain.segments.push({
-      type: 'member',
-      optional: t.isOptionalMemberExpression(node) ? node.optional : false,
-      computed: node.computed,
-      property: t.cloneNode(node.property as t.Expression | t.Identifier, true),
-    })
-    return chain
-  }
-
-  if (t.isOptionalCallExpression(node) || t.isCallExpression(node)) {
-    const chain = extractOptionalChain(node.callee as t.Expression)
-    chain.segments.push({
-      type: 'call',
-      optional: t.isOptionalCallExpression(node) ? node.optional : false,
-      args: node.arguments.map((arg) => {
-        if (!t.isExpression(arg) && !t.isSpreadElement(arg)) {
-          throw new Error('Unsupported optional call argument in script-vm-next')
-        }
-        return t.cloneNode(arg, true) as t.Expression | t.SpreadElement
-      }),
-    })
-    return chain
-  }
-
-  return { base: t.cloneNode(node, true), segments: [] }
+function isChainContinuation(path: NodePath): boolean {
+  const parent = path.parent
+  // A plain MemberExpression ends short-circuiting, as in (x?.y).z.
+  // A parenthesized call still needs the original Reference's receiver.
+  return t.isOptionalMemberExpression(parent) && parent.object === path.node
+    || (t.isOptionalCallExpression(parent) || t.isCallExpression(parent)) && parent.callee === path.node
+    || t.isUnaryExpression(parent, { operator: 'delete' }) && parent.argument === path.node
 }
 
-function materializeOptionalChainState(state: OptionalChainState): t.Expression {
-  if (state.type === 'value') {
-    return t.cloneNode(state.expr, true)
-  }
-  return t.memberExpression(
-    t.cloneNode(state.object, true),
-    t.cloneNode(state.property as t.Expression | t.Identifier, true) as t.Expression | t.Identifier,
-    state.computed
-  )
+function voidZero(): t.UnaryExpression {
+  return t.unaryExpression('void', t.numericLiteral(0))
 }
 
-function buildCallFromParts(
-  callee: t.Expression,
-  receiver: t.Expression | null,
-  args: (t.Expression | t.SpreadElement)[]
-): t.Expression {
-  const clonedArgs = args.map((arg) => t.cloneNode(arg, true)) as (t.Expression | t.SpreadElement)[]
-  if (clonedArgs.some((arg) => t.isSpreadElement(arg))) {
-    return t.callExpression(
-      t.memberExpression(callee, t.identifier('apply')),
-      [receiver ? t.cloneNode(receiver, true) : t.identifier('undefined'), buildConcatArgs(clonedArgs)]
-    )
-  }
-  if (receiver) {
-    return t.callExpression(
-      t.memberExpression(callee, t.identifier('call')),
-      [t.cloneNode(receiver, true), ...(clonedArgs as t.Expression[])]
-    )
-  }
-  return t.callExpression(callee, clonedArgs as any)
+function isNullish(id: t.Identifier): t.LogicalExpression {
+  return t.logicalExpression('||',
+    t.binaryExpression('===', t.cloneNode(id), t.nullLiteral()),
+    t.binaryExpression('===', t.cloneNode(id), voidZero()))
 }
 
-function buildCallFromState(state: OptionalChainState, args: (t.Expression | t.SpreadElement)[]): t.Expression {
-  if (state.type === 'member') {
-    if (!args.some((arg) => t.isSpreadElement(arg))) {
-      return t.callExpression(
-        t.memberExpression(
-          t.cloneNode(state.object, true),
-          t.cloneNode(state.property as t.Expression | t.Identifier, true) as t.Expression | t.Identifier,
-          state.computed
-        ),
-        args.map((arg) => t.cloneNode(arg, true)) as any
-      )
+/** Capture the receiver while evaluating the callee itself, before the
+ * computed key, getter or arguments. Never consult a user's .call or .apply. */
+function callReference(callee: t.Expression, temp: () => t.Identifier) {
+  if (t.isCallExpression(callee) && t.isIdentifier(callee.callee, { name: '@script-vm/intrinsic/WithCalleeOf' })) {
+    const record = temp()
+    return {
+      fn: t.memberExpression(t.assignmentExpression('=', t.cloneNode(record), callee), t.identifier('callee')),
+      receiver: t.memberExpression(record, t.identifier('receiver')),
     }
-    return buildCallFromParts(materializeOptionalChainState(state), state.object, args)
   }
-  if (!args.some((arg) => t.isSpreadElement(arg))) {
-    return t.callExpression(t.cloneNode(state.expr, true), args.map((arg) => t.cloneNode(arg, true)) as any)
+  if (!t.isMemberExpression(callee)) return { fn: callee, receiver: voidZero() }
+  if (t.isSuper(callee.object)) return { fn: callee, receiver: t.thisExpression() }
+  const receiver = temp()
+  const object = t.assignmentExpression('=', t.cloneNode(receiver), callee.object)
+  return {
+    fn: atSource(t.memberExpression(object, callee.property, callee.computed), callee),
+    receiver,
   }
-  return buildCallFromParts(t.cloneNode(state.expr, true), null, args)
 }
 
-function desugarOptionalChain(path: any, nextId: () => string): t.Expression {
+function applyCall(fn: t.Expression, receiver: t.Expression, args: CallArgs): t.CallExpression {
+  return iteratorIntrinsic('Apply', [fn, receiver, buildConcatArgs(args)])
+}
+
+/** Process a continuous chain in one pass. Only Babel's Optional* nodes are
+ * part of it. Other expressions (including grouped chains) are already
+ * normalized by the child-first visitors. */
+function desugarOptionalChain(
+  path: NodePath,
+  root: ChainNode,
+  nextId: () => string,
+  action: 'read' | 'delete' | 'call' = 'read',
+): t.Expression {
   const temps: t.Identifier[] = []
-  const makeTemp = () => {
+  const temp = () => {
     const id = t.identifier(nextId())
     temps.push(id)
     return id
   }
-
-  const { base, segments } = extractOptionalChain(path.node as t.Expression)
-
-  const build = (index: number, state: OptionalChainState): t.Expression => {
-    if (index >= segments.length) {
-      return materializeOptionalChainState(state)
-    }
-
-    const segment = segments[index]
-    if (segment.type === 'member') {
-      if (!segment.optional) {
-        return build(index + 1, {
-          type: 'member',
-          object: materializeOptionalChainState(state),
-          property: segment.property,
-          computed: segment.computed,
-        })
-      }
-
-      const baseTemp = makeTemp()
-      return t.sequenceExpression([
-        t.assignmentExpression('=', baseTemp, materializeOptionalChainState(state)),
-        t.conditionalExpression(
-          t.binaryExpression('==', t.cloneNode(baseTemp, true), t.nullLiteral()),
-          t.identifier('undefined'),
-          build(index + 1, {
-            type: 'member',
-            object: t.cloneNode(baseTemp, true),
-            property: segment.property,
-            computed: segment.computed,
-          })
-        ),
-      ])
-    }
-
-    if (!segment.optional) {
-      return build(index + 1, { type: 'value', expr: buildCallFromState(state, segment.args) })
-    }
-
-    if (state.type === 'member') {
-      const objectTemp = makeTemp()
-      const calleeTemp = makeTemp()
-      return t.sequenceExpression([
-        t.assignmentExpression('=', objectTemp, t.cloneNode(state.object, true)),
-        t.assignmentExpression(
-          '=',
-          calleeTemp,
-          t.memberExpression(
-            t.cloneNode(objectTemp, true),
-            t.cloneNode(state.property as t.Expression | t.Identifier, true) as t.Expression | t.Identifier,
-            state.computed
-          )
-        ),
-        t.conditionalExpression(
-          t.binaryExpression('==', t.cloneNode(calleeTemp, true), t.nullLiteral()),
-          t.identifier('undefined'),
-          build(index + 1, {
-            type: 'value',
-            expr: buildCallFromParts(t.cloneNode(calleeTemp, true), t.cloneNode(objectTemp, true), segment.args),
-          })
-        ),
-      ])
-    }
-
-    const calleeTemp = makeTemp()
-    return t.sequenceExpression([
-      t.assignmentExpression('=', calleeTemp, t.cloneNode(state.expr, true)),
-      t.conditionalExpression(
-        t.binaryExpression('==', t.cloneNode(calleeTemp, true), t.nullLiteral()),
-        t.identifier('undefined'),
-        build(index + 1, {
-          type: 'value',
-          expr: buildCallFromParts(t.cloneNode(calleeTemp, true), null, segment.args),
-        })
-      ),
-    ])
+  const segments: ChainNode[] = []
+  let base: t.Expression = root
+  while (isChain(base)) {
+    segments.push(base)
+    base = (t.isOptionalMemberExpression(base) ? base.object : base.callee) as t.Expression
   }
 
-  const result = build(0, { type: 'value', expr: base })
+  let receiver: t.Expression = voidZero()
+  const shortCircuit = () => action === 'delete' ? t.booleanLiteral(true) : voidZero()
+  const build = (current: t.Expression): t.Expression => {
+    const part = segments.pop()
+    if (!part) {
+      if (action === 'delete') return t.unaryExpression('delete', current)
+      if (action === 'call') {
+        const ref = callReference(current, temp)
+        receiver = ref.receiver
+        return ref.fn
+      }
+      return current
+    }
+    const guard = (expr: t.Expression, resume: (id: t.Identifier) => t.Expression) => {
+      const id = temp()
+      return atSource(t.sequenceExpression([
+        t.assignmentExpression('=', t.cloneNode(id), expr),
+        t.conditionalExpression(isNullish(id), shortCircuit(), resume(id)),
+      ]), part)
+    }
+    if (t.isOptionalMemberExpression(part)) {
+      const member = (object: t.Expression) => build(atSource(t.memberExpression(object, part.property, part.computed), part))
+      return part.optional ? guard(current, member) : member(current)
+    }
+    const args = part.arguments as CallArgs
+    if (!part.optional && !args.some(arg => t.isSpreadElement(arg))) {
+      return build(atSource(t.callExpression(current, args), part))
+    }
+    const ref = callReference(current, temp)
+    const invoke = (fn: t.Expression) => build(atSource(applyCall(fn, ref.receiver, args), part))
+    return part.optional ? guard(ref.fn, invoke) : invoke(ref.fn)
+  }
+
+  let result = build(base)
+  // (obj?.fn)(args) calls even on a short circuit, so evaluate args and
+  // report a non-callable value in that case. obj?.fn(args) skips both.
+  if (action === 'call') result = applyCall(result, receiver, (path.node as t.CallExpression).arguments as CallArgs)
   declareTempBindings(path, temps)
-  return result
+  return atSource(result, path.node)
 }
 
 // ForIn/OfHeadEvaluation runs the head expression in an environment that holds
@@ -1437,7 +1359,7 @@ function isStrictCode(path: NodePath): boolean {
  * into an invocation of a callee record, so the with object can be supplied as
  * the receiver. `WithCalleeOf(f)` marks the reference; the `with` lowering
  * replaces it, and an unresolved marker evaluates to `f` with no receiver. */
-function markWithCallees(file: t.File, nextId: () => string) {
+function markWithCallees(file: t.File) {
   const insideInnermostWith = (path: NodePath, scope: any) => {
     const withPath = path.findParent(parent => parent.isWithStatement()) as NodePath<t.WithStatement> | null
     if (!withPath) return null
@@ -1456,22 +1378,12 @@ function markWithCallees(file: t.File, nextId: () => string) {
       path.replaceWith(iteratorIntrinsic('WithInvoke', [record(path.node.callee as t.Identifier), ...(path.node.arguments as t.Expression[])]))
     },
     OptionalCallExpression(path) {
-      const { node, parentPath } = path
-      // Only a complete `f?.(...)` chain is rewritten; longer chains keep their
-      // short-circuit handling (and an undefined receiver).
-      if (!node.optional || parentPath.isOptionalMemberExpression() || parentPath.isOptionalCallExpression()) return
+      const { node } = path
+      if (!node.optional) return
       if (!path.findParent(parent => parent.isWithStatement()) || !candidate(path, node.callee)) return
-      const target = t.identifier(nextId())
-      // Replace before declaring the temporary: declaring it can turn a concise
-      // arrow body into a block, which would leave this path detached.
-      const [replaced] = path.replaceWith(t.sequenceExpression([
-        t.assignmentExpression('=', t.cloneNode(target), record(node.callee as t.Identifier)),
-        t.conditionalExpression(
-          t.binaryExpression('==', t.memberExpression(t.cloneNode(target), t.identifier('callee')), t.nullLiteral()),
-          t.unaryExpression('void', t.numericLiteral(0)),
-          iteratorIntrinsic('WithInvoke', [t.cloneNode(target), ...(node.arguments as t.Expression[])])),
-      ]))
-      declareTempBindings(replaced, [target])
+      // The chain pass consumes the record at the call boundary, so even a
+      // longer chain like f?.().x retains the with object's receiver.
+      node.callee = record(node.callee)
     },
   })
 }
@@ -1633,7 +1545,7 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
     normalizeFunctionParameters(path)
   } })
   traverse(file, { Identifier(path) { reservedNames.add(path.node.name) } })
-  markWithCallees(file, nextId)
+  markWithCallees(file)
   // Names present before desugaring are user bindings; later nextId() names
   // are compiler temporaries unless recorded here as a renamed source binding.
   const userNames = new Set(reservedNames)
@@ -1654,11 +1566,8 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
   })
 
   traverse(file, {
-    BigIntLiteral(path: any) {
-      // Desugar 123n → BigInt("123") to avoid constant pool JSON serialization issues
-      path.replaceWith(
-        t.callExpression(t.identifier('BigInt'), [t.stringLiteral(path.node.value)])
-      )
+    BigIntLiteral(path) {
+      path.replaceWith(atSource(iteratorIntrinsic('BigInt', [t.stringLiteral(path.node.value)]), path.node))
     },
     TaggedTemplateExpression(path: any) {
       const node = path.node as t.TaggedTemplateExpression
@@ -1740,42 +1649,32 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
     CallExpression: { exit(path) {
       const { node } = path
       const { callee } = node
-      if (t.isImport(callee)) {
+      if (isChain(callee)) {
+        path.replaceWith(desugarOptionalChain(path, callee, nextId, 'call'))
+      } else if (t.isImport(callee)) {
         node.callee = t.identifier('__vm_import')
-      } else if (t.isSuper(callee) || t.isMemberExpression(callee) && t.isSuper(callee.object)) {
-        // Class lowering must preserve super construction and new.target.
-      } else if (node.arguments.some(arg => t.isSpreadElement(arg))) {
-        if (t.isMemberExpression(callee)) {
-          const objTmp = t.identifier(nextId())
-          const argsExpr = buildConcatArgs(node.arguments as (t.Expression | t.SpreadElement)[])
-          // Evaluate the receiver and method once, then consume arguments.
-          path.replaceWith(atSource(t.sequenceExpression([
-            t.assignmentExpression('=', objTmp, callee.object as t.Expression),
-            iteratorIntrinsic('Apply', [
-              t.memberExpression(objTmp, callee.property, callee.computed),
-              objTmp,
-              argsExpr,
-            ]),
-          ]), node))
-          declareTempBindings(path, [objTmp])
-        } else {
-          const argsExpr = buildConcatArgs(node.arguments as (t.Expression | t.SpreadElement)[])
-          path.replaceWith(atSource(iteratorIntrinsic('Apply', [callee as t.Expression, t.unaryExpression('void', t.numericLiteral(0)), argsExpr]), node))
-        }
+      } else if (!t.isSuper(callee) && !(t.isMemberExpression(callee) && t.isSuper(callee.object))
+        && node.arguments.some(arg => t.isSpreadElement(arg))) {
+        const ref = callReference(callee as t.Expression, () => {
+          const receiver = t.identifier(nextId())
+          declareTempBindings(path, [receiver])
+          return receiver
+        })
+        path.replaceWith(atSource(applyCall(ref.fn, ref.receiver, node.arguments as CallArgs), node))
       }
       path.skip()
     } },
 
     NewExpression: { exit(path) {
       if (!path.node.arguments.some(arg => t.isSpreadElement(arg))) return
-      const args = buildConcatArgs(path.node.arguments as (t.Expression | t.SpreadElement)[])
+      const args = buildConcatArgs(path.node.arguments as CallArgs)
       path.replaceWith(atSource(iteratorIntrinsic('Construct', [path.node.callee as t.Expression, args]), path.node))
       path.skip()
     } },
 
     ArrayExpression: { exit(path) {
       if (!path.node.elements.some(el => t.isSpreadElement(el))) return
-      path.replaceWith(atSource(buildConcatArgs(path.node.elements as (t.Expression | t.SpreadElement)[]), path.node))
+      path.replaceWith(atSource(buildConcatArgs(path.node.elements as CallArgs), path.node))
       path.skip()
     } },
 
@@ -1787,17 +1686,17 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
       path.skip()
     } },
 
-    OptionalMemberExpression(path) {
-      if (!isOptionalChainRoot(path)) return
-      path.replaceWith(desugarOptionalChain(path, nextId))
+    'OptionalMemberExpression|OptionalCallExpression': { exit(path) {
+      if (isChainContinuation(path)) return
+      path.replaceWith(desugarOptionalChain(path, path.node as ChainNode, nextId))
       path.skip()
-    },
+    } },
 
-    OptionalCallExpression(path) {
-      if (!isOptionalChainRoot(path)) return
-      path.replaceWith(desugarOptionalChain(path, nextId))
+    UnaryExpression: { exit(path) {
+      if (path.node.operator !== 'delete' || !isChain(path.node.argument)) return
+      path.replaceWith(desugarOptionalChain(path, path.node.argument, nextId, 'delete'))
       path.skip()
-    },
+    } },
 
     ForOfStatement(path) {
       if (!path.node.await) {
@@ -2035,7 +1934,7 @@ export function validateResourceDeclarations(file: t.File, filename?: string): v
 /** Fail before IR generation if a source subtree missed a normalization pass. */
 export function validateNormalizedSyntax(file: t.File, filename?: string): void {
   t.traverseFast(file, node => {
-    if (!t.isOptionalMemberExpression(node) && !t.isOptionalCallExpression(node) && !t.isSpreadElement(node) && !t.isRestElement(node)
+    if (!isChain(node) && !t.isSpreadElement(node) && !t.isRestElement(node)
       && !t.isArrayPattern(node) && !t.isObjectPattern(node) && !t.isBigIntLiteral(node)
       && !t.isTaggedTemplateExpression(node) && !t.isArrowFunctionExpression(node)
       && !t.isForOfStatement(node) && !t.isForInStatement(node)) return
