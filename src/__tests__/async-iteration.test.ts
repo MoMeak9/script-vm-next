@@ -149,3 +149,158 @@ describe('async suspension points', () => {
   })
 })
 
+describe('for await iteration and cleanup', () => {
+  it('adapts synchronous iterables and preserves loop scope, labels and symbol shadowing', () => {
+    expectAsyncEquivalent(`
+      async function run(Symbol) {
+        const callbacks = [];
+        outer: inner: for await (const value of [Promise.resolve(1), 2, 3]) {
+          callbacks.push(() => value);
+          if (value === 1) continue outer;
+          if (value === 2) continue inner;
+          break;
+        }
+        return callbacks.map(read => read());
+      }
+      globalThis.__result = run(null);
+    `, true)
+  })
+
+  it('uses the cached async next, does not unwrap async values and awaits return exactly once', () => {
+    expectAsyncEquivalent(`
+      const source = {
+        index: 0,
+        [Symbol.iterator]() { throw new Error('wrong iterator'); },
+        [Symbol.asyncIterator]() { return this; },
+        get next() {
+          __events.push('get next');
+          return function () {
+            const value = ++this.index;
+            __events.push(['next', value]);
+            return Promise.resolve({ value: Promise.resolve(value), done: false });
+          };
+        },
+        get return() {
+          __events.push('get return');
+          return async function () { await 0; __events.push('closed'); return {}; };
+        }
+      };
+      globalThis.__result = (async () => {
+        let count = 0;
+        label: for await (const value of source) {
+          __events.push([value instanceof Promise, await value]);
+          if (++count === 1) continue label;
+          break;
+        }
+        __events.push('after');
+        return count;
+      })();
+    `, true)
+  })
+
+  it('propagates next failures without closing, including after a successful step', () => {
+    expectAsyncEquivalent(`
+      globalThis.__result = (async () => {
+        for (const failure of ['next', 'done', 'value', 'primitive']) {
+          let count = 0;
+          const source = {
+            [Symbol.asyncIterator]() { return this; },
+            next() {
+              if (!count++) return { value: 1 };
+              if (failure === 'next') return Promise.reject(new RangeError());
+              if (failure === 'primitive') return 0;
+              return {
+                get done() { if (failure === 'done') throw new SyntaxError(); return false; },
+                get value() { throw new ReferenceError(); }
+              };
+            },
+            return() { __events.push('unexpected close'); return {}; }
+          };
+          try { for await (const x of source) __events.push(x); }
+          catch (error) { __events.push([failure, error.name]); }
+        }
+        return 'done';
+      })();
+    `)
+  })
+
+  it('keeps a body throw over failed cleanup, but replaces break and return', () => {
+    expectAsyncEquivalent(`
+      async function work(action, failure) {
+        const source = {
+          [Symbol.asyncIterator]() { return this; },
+          next() { return { value: 1, done: false }; },
+          return() {
+            __events.push(['close', action, failure]);
+            if (failure === 'throw') throw new RangeError();
+            if (failure === 'primitive') return 1;
+            return Promise.reject(new ReferenceError());
+          }
+        };
+        try {
+          for await (const x of source) {
+            if (action === 'throw') throw new SyntaxError();
+            if (action === 'return') return x;
+            break;
+          }
+        } catch (error) { __events.push(error.name); }
+      }
+      globalThis.__result = (async () => {
+        for (const action of ['break', 'return', 'throw']) {
+          for (const failure of ['throw', 'primitive', 'reject']) await work(action, failure);
+        }
+      })();
+    `)
+  })
+
+  it('awaits synchronous return values on an outer continue and closes a suspended generator', () => {
+    expectAsyncEquivalent(`
+      function values() {
+        return {
+          [Symbol.iterator]() { return this; },
+          next() { return { value: 1 }; },
+          return() { return { done: true, value: Promise.resolve().then(() => __events.push('closed')) }; }
+        };
+      }
+      async function* read() {
+        try { for await (const value of values()) yield value; }
+        finally { __events.push('finally'); }
+      }
+      globalThis.__result = (async () => {
+        outer: for (const x of [1, 2]) {
+          for await (const value of values()) { __events.push(x); continue outer; }
+        }
+        const it = read();
+        return [await it.next(), await it.return(7)];
+      })();
+    `)
+  })
+})
+
+describe('sync yield* results', () => {
+  it.each(['next', 'throw', 'return'])('reads done once and leaves unfinished %s values lazy', method => {
+    expectAsyncEquivalent(`
+      function result(id) {
+        let reads = 0;
+        return {
+          get done() { __events.push(id); if (++reads > 1) throw new RangeError(); return false; },
+          get value() { throw new Error('early value'); }
+        };
+      }
+      const first = result('first'), second = result('second');
+      let started = false;
+      const source = {
+        [Symbol.iterator]() { return this; },
+        next() { if (started) return second; started = true; return first; },
+        throw() { return second; },
+        return() { return second; }
+      };
+      function* work() {
+        try { try { yield* source; } finally { __events.push('inner'); } }
+        finally { __events.push('outer'); }
+      }
+      const it = work();
+      globalThis.__result = [it.next() === first, it.${method}(7) === second];
+    `)
+  })
+})

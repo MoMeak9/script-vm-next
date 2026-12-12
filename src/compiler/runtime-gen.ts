@@ -160,6 +160,11 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       case '@script-vm/intrinsic/IteratorStep': return iteratorStep;
       case '@script-vm/intrinsic/IteratorRest': return iteratorRest;
       case '@script-vm/intrinsic/IteratorClose': return iteratorClose;
+      case '@script-vm/intrinsic/AsyncIteratorStart': return asyncIteratorStart;
+      case '@script-vm/intrinsic/AsyncIteratorNext': return asyncIteratorNext;
+      case '@script-vm/intrinsic/AsyncIteratorStep': return asyncIteratorStep;
+      case '@script-vm/intrinsic/AsyncIteratorClose': return asyncIteratorClose;
+      case '@script-vm/intrinsic/AsyncIteratorClosed': return asyncIteratorClosed;
       case '@script-vm/intrinsic/RequireObject': return requireObject;
       case '@script-vm/intrinsic/ObjectRest': return objectRest;
       case '@script-vm/intrinsic/PropertyKey': return propertyKey;

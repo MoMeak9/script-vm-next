@@ -34,17 +34,44 @@ with `break`, `continue`, a different return, or a new exception. Pending
 completions survive a yielding finalizer, nested finalizers run in order, and
 iterator cleanup executes when control leaves a `for...of` loop.
 
-Delegated yields use a private protocol adapter that forwards unfinished iterator
-results unchanged, without eagerly reading their value. Native `yield*` validates
-results; the adapter translates completion records into iterator methods and
-performs missing-throw cleanup. All user statements and surrounding completion
-handling remain inside the VM. Async wrappers retain native request queuing,
-promise handling, and async-from-sync delegation.
+For synchronous `yield*`, the interpreter passes each delegated iterator result
+through its private frames as data. The public generator wrapper checks `done`
+once per result. If the result is unfinished, the caller receives that same
+object with `value` still unread. If it is complete, the wrapper reads `value`
+and resumes the VM with the completion. The adapter also handles missing
+`throw` methods and the associated iterator cleanup.
 
-Known limitation: the existing layered generator interpreter can read an
-unfinished delegated result's `done` getter more than once while forwarding it.
-Accessor side effects that depend on the exact read count remain a conformance
-gap; ordinary data-property iterator results are unaffected.
+The regression cases use getters that throw on a second read of `done` or
+an early read of `value`. They exercise delegated `next`, `throw` and `return`
+inside nested `try` and `finally` blocks.
+
+## Async functions and async iteration
+
+An ordinary async function runs bytecode synchronously until it reaches an
+`await` or completes. Entering a `try`, `catch` or `finally` block introduces
+no suspension on its own. The host async wrapper awaits each suspended value
+and resumes the interpreter with its fulfillment value or throws its rejection
+back into the suspended frame. An async generator also awaits an explicit
+return value within the surrounding exception handler, so a local `catch`
+can handle a rejected promise.
+
+`for await...of` prefers `Symbol.asyncIterator` and falls back to
+`Symbol.iterator` if the async method is absent. It caches the iterator's
+`next` method. For an async iterator it awaits the result object and passes
+its `value` through unchanged. For a synchronous iterator the adapter also
+awaits the result's `value`.
+
+After a successful step, leaving the loop early runs iterator cleanup and
+awaits the result of `return` when present. Continuing the same loop advances
+to the next step. A failure while stepping or reading `done` or `value` does
+not trigger an extra close. A throw from the loop body takes precedence over
+a cleanup error. A cleanup error can replace a pending `break` or `return`.
+
+The tests compare synchronous effects, an early microtask snapshot, the final
+settlement and the event sequence in separate Node.js processes. They cover
+selected thenables, queued async generator requests and delegation. Timing
+relative to competing promise callbacks remains unverified for arbitrary
+async generator delegation patterns and execution hosts.
 
 ## Labels
 
@@ -55,16 +82,14 @@ labeled breaks while an unlabeled break still selects its nearest loop or switch
 
 ## Regression coverage
 
-- `src/__tests__/strict-property-semantics.test.ts`: strict/sloppy mutations,
-  receivers, primitives, Proxy behavior, operation ordering, and actual Node
-  IIFE/CJS/ESM execution across ordinary, async, generator, and async-generator
-  functions.
-- `src/__tests__/completion-semantics.test.ts`: native/VM differential fixtures
-  for external completions, nested and yielding finalizers, delegation protocol
-  errors, generator brands, queued async requests, iterator closing, and labels.
-- `demo/e2e/runtime-semantics.spec.ts`: compilation in the browser worker and
-  execution in the demo runner under the GitHub Pages subpath.
-
-These are focused conformance regressions, not a claim of complete ECMAScript
-conformance. Dynamic imports and the separate post-ES2015 `for await...of`
-normalization path are outside this change.
+- [Property tests](../src/__tests__/strict-property-semantics.test.ts) check
+  strict and sloppy mutations, receivers, primitives, Proxy behavior and
+  evaluation order across Node.js IIFE, CommonJS and ESM outputs.
+- [Completion tests](../src/__tests__/completion-semantics.test.ts) compare
+  external completions, nested and yielding finalizers, delegation errors,
+  generator brands, queued requests, iterator closing and labels.
+- [Iteration tests](../src/__tests__/async-iteration.test.ts) check synchronous
+  delegation, async settlement and loop cleanup in both runtime modes. Selected
+  cases also run as ES modules with a shared interpreter.
+- [Browser tests](../demo/e2e/runtime-semantics.spec.ts) exercise compilation
+  in the demo worker and execution under the GitHub Pages subpath.

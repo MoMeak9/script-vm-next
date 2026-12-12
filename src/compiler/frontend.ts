@@ -1736,90 +1736,50 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
         replacementPath.replaceWithMultiple(replacement)
         return
       }
-      const iterTmp = t.identifier(nextId())
-      const resultTmp = t.identifier(nextId())
-      const isAwait = (path.node as any).await
+      const iterator = t.identifier(nextId())
+      const value = t.identifier(nextId())
+      const error = t.identifier(nextId())
+      const { left, right, body } = path.node
+      const head = evaluateInHeadTdz(left, right, nextId)
+      const binding = t.isVariableDeclaration(left)
+        ? t.variableDeclaration(left.kind, [t.variableDeclarator(left.declarations[0].id, value)])
+        : t.expressionStatement(t.assignmentExpression('=', left as t.LVal, value))
 
-      const iteratorMethod = isAwait
-        ? t.memberExpression(t.identifier('Symbol'), t.identifier('asyncIterator'))
-        : t.memberExpression(t.identifier('Symbol'), t.identifier('iterator'))
-
-      const head = evaluateInHeadTdz(path.node.left, path.node.right, nextId)
-      const iteratorExpr = t.callExpression(
-        t.memberExpression(head.value, iteratorMethod, true),
-        []
-      )
-
-      const nextCall: t.Expression = isAwait
-        ? t.awaitExpression(t.callExpression(t.memberExpression(iterTmp, t.identifier('next')), []))
-        : t.callExpression(t.memberExpression(iterTmp, t.identifier('next')), [])
-
-      let loopVarDecl: t.Statement
-      if (t.isVariableDeclaration(path.node.left)) {
-        const decl = path.node.left.declarations[0]
-        loopVarDecl = t.variableDeclaration(path.node.left.kind, [
-          t.variableDeclarator(decl.id, t.memberExpression(resultTmp, t.identifier('value')))
-        ])
-      } else {
-        loopVarDecl = t.expressionStatement(
-          t.assignmentExpression('=', path.node.left as t.LVal, t.memberExpression(resultTmp, t.identifier('value')))
-        )
+      // Fetch at the head, so even a labeled continue advances the iterator.
+      // The body keeps its own block, distinct from each iteration's bindings.
+      let loop: t.Statement = t.whileStatement(t.booleanLiteral(true), t.blockStatement([
+        t.variableDeclaration('var', [t.variableDeclarator(value, iteratorIntrinsic('AsyncIteratorStep', [
+          iterator, t.awaitExpression(iteratorIntrinsic('AsyncIteratorNext', [iterator])),
+        ]))]),
+        t.ifStatement(t.memberExpression(iterator, t.identifier('done')), t.breakStatement()),
+        binding,
+        body,
+      ]))
+      let replacementPath: typeof path | typeof path.parentPath = path
+      while (replacementPath.parentPath?.isLabeledStatement()) {
+        replacementPath = replacementPath.parentPath
+        loop = t.labeledStatement(t.cloneNode((replacementPath.node as t.LabeledStatement).label), loop)
       }
 
-      const bodyStatements = t.isBlockStatement(path.node.body)
-        ? [...path.node.body.body]
-        : [path.node.body]
-
-      const nextCallUpdate: t.Expression = isAwait
-        ? t.awaitExpression(t.callExpression(t.memberExpression(t.cloneNode(iterTmp), t.identifier('next')), []))
-        : t.callExpression(t.memberExpression(t.cloneNode(iterTmp), t.identifier('next')), [])
-
-      const whileBody = t.blockStatement([
-        loopVarDecl,
-        ...bodyStatements,
-        t.expressionStatement(t.assignmentExpression('=', t.cloneNode(resultTmp), nextCallUpdate))
-      ])
-
-      const whileStatement = t.whileStatement(
-        t.unaryExpression('!', t.memberExpression(resultTmp, t.identifier('done'))),
-        whileBody
-      )
-
-      // Build finally block: if (_step && !_step.done && typeof _iter.return === 'function') _iter.return()
-      const returnMethodCheck = t.binaryExpression('===',
-        t.unaryExpression('typeof', t.memberExpression(t.cloneNode(iterTmp), t.identifier('return'))),
-        t.stringLiteral('function')
-      )
-      const finallyGuard = t.logicalExpression('&&',
-        t.logicalExpression('&&',
-          t.cloneNode(resultTmp),
-          t.unaryExpression('!', t.memberExpression(t.cloneNode(resultTmp), t.identifier('done')))
-        ),
-        returnMethodCheck
-      )
-      const returnCall: t.Expression = isAwait
-        ? t.awaitExpression(t.callExpression(t.memberExpression(t.cloneNode(iterTmp), t.identifier('return')), []))
-        : t.callExpression(t.memberExpression(t.cloneNode(iterTmp), t.identifier('return')), [])
-      const finallyBlock = t.blockStatement([
-        t.ifStatement(finallyGuard, t.blockStatement([
-          t.expressionStatement(returnCall)
+      // Do not add an await on normal exhaustion or a missing async return.
+      // Mark the iterator closed before calling return, including when it
+      // throws. A pending body error takes precedence over any cleanup error.
+      const close = () => t.ifStatement(
+        iteratorIntrinsic('AsyncIteratorClose', [iterator]),
+        t.expressionStatement(iteratorIntrinsic('AsyncIteratorClosed', [
+          t.awaitExpression(t.memberExpression(iterator, t.identifier('closeResult'))),
         ]))
-      ])
-
-      const tryFinally = t.tryStatement(
-        t.blockStatement([whileStatement]),
-        null,
-        finallyBlock
       )
-
-      const replacement: t.Statement[] = [
+      replacementPath.replaceWithMultiple([
         ...head.prelude,
-        t.variableDeclaration('var', [t.variableDeclarator(iterTmp, iteratorExpr)]),
-        t.variableDeclaration('var', [t.variableDeclarator(resultTmp, nextCall)]),
-        tryFinally,
-      ]
-
-      path.replaceWithMultiple(replacement)
+        t.variableDeclaration('var', [t.variableDeclarator(iterator, iteratorIntrinsic('AsyncIteratorStart', [head.value]))]),
+        t.tryStatement(t.blockStatement([loop]),
+          t.catchClause(error, t.blockStatement([
+            t.tryStatement(t.blockStatement([close()]), null, t.blockStatement([t.throwStatement(error)])),
+          ])),
+          t.blockStatement([close()])
+        ),
+      ])
     },
 
     ForInStatement(path) {
