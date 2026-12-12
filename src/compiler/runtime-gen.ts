@@ -300,7 +300,9 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     var writer = hostLexicalWriters[name];
     if (writer === undefined) {
       var declared = hostEvaluate('(function () { try { ' + name + '; return true; } catch (error) { return false; } })');
-      var setter = hostEvaluate('(function (value) { ' + name + ' = value; })');
+      // A named parameter could shadow the destination, e.g. a global let
+      // named "value". "arguments" is already excluded above.
+      var setter = hostEvaluate('(function () { ' + name + ' = arguments[0]; })');
       writer = hostLexicalWriters[name] = declared === null || setter === null ? null : { declared: declared.value, set: setter.value };
     }
     return writer;

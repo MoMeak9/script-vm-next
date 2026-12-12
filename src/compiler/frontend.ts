@@ -1212,6 +1212,10 @@ function buildObjectLiteralSequence(
   return t.sequenceExpression(items)
 }
 
+function atSource<T extends t.Node>(replacement: T, source: t.Node): T {
+  replacement.loc = source.loc
+  return replacement
+}
 type OptionalChainSegment =
   | { type: 'member'; optional: boolean; computed: boolean; property: t.Expression | t.Identifier }
   | { type: 'call'; optional: boolean; args: (t.Expression | t.SpreadElement)[] }
@@ -1618,7 +1622,14 @@ export function normalizeAst(file: t.File): t.File {
   inferFunctionNames(file)
 
   // Normalize parameters before object/class visitors move their method bodies.
-  traverse(file, { Function: normalizeFunctionParameters })
+  traverse(file, { Function(path) {
+    // Establish a stable statement list before a child visitor introduces
+    // temporaries. Replacing a concise body from that visitor detaches its path.
+    if (path.isArrowFunctionExpression() && !t.isBlockStatement(path.node.body)) {
+      path.node.body = t.blockStatement([t.returnStatement(path.node.body)])
+    }
+    normalizeFunctionParameters(path)
+  } })
   traverse(file, { Identifier(path) { reservedNames.add(path.node.name) } })
   markWithCallees(file, nextId)
   // Names present before desugaring are user bindings; later nextId() names
@@ -1961,117 +1972,36 @@ export function normalizeAst(file: t.File): t.File {
   // Normalize arrows and catch clause bindings after class lexical evaluation.
   const arrowCaptures = new WeakMap<t.Node, { thisId?: t.Identifier; newTargetId?: t.Identifier }>()
 
-  const skipNonArrowVisitors = {
-    FunctionDeclaration(p: any) { p.skip() },
-    FunctionExpression(p: any) { p.skip() },
-    ObjectMethod(p: any) { p.skip() },
-    ClassMethod(p: any) { p.skip() },
+  function captureLexical(path: NodePath<t.ThisExpression | t.MetaProperty>, kind: 'thisId' | 'newTargetId') {
+    if (!path.getFunctionParent()?.isArrowFunctionExpression()) return
+    // Inner arrows are still arrows when their references are visited. Walk
+    // through the entire chain to the first real receiver/constructor frame.
+    const owner = path.findParent(parent => parent.isProgram() || parent.isFunction() && !parent.isArrowFunctionExpression())
+    if (!owner) return
+    const body = owner.isProgram() ? owner.node.body : (owner.node as t.FunctionExpression).body.body
+    const captures = arrowCaptures.get(owner.node) ?? {}
+    if (!captures[kind]) {
+      captures[kind] = t.identifier(nextId())
+      arrowCaptures.set(owner.node, captures)
+      body.unshift(t.variableDeclaration('var', [t.variableDeclarator(t.cloneNode(captures[kind]), t.cloneNode(path.node))]))
+    }
+    path.replaceWith(atSource(t.cloneNode(captures[kind]), path.node))
   }
 
   traverse(file, {
-    ArrowFunctionExpression(path) {
-      const { node } = path
-
-      // Capture this/new.target values; arguments resolves through its live
-      // lexical binding in lowering, including later assignments to that binding.
-      let usesThis = false
-      let usesNewTarget = false
-      path.traverse({
-        ...skipNonArrowVisitors,
-        // Skip nested arrows — they will be processed separately and will
-        // capture from their own enclosing scope
-        ArrowFunctionExpression(p: any) { p.skip() },
-        ThisExpression() { usesThis = true },
-        MetaProperty(innerPath: any) {
-          if (innerPath.node.meta.name === 'new' && innerPath.node.property.name === 'target') {
-            usesNewTarget = true
-          }
-        },
-      })
-
-      if (usesThis || usesNewTarget) {
-        const enclosing = path.findParent((p: any) =>
-          p.isFunctionDeclaration() || p.isFunctionExpression() || p.isProgram()
-        )
-
-        if (enclosing) {
-          const enclosingNode = enclosing.node
-          let captures = arrowCaptures.get(enclosingNode)
-          if (!captures) {
-            captures = {}
-            arrowCaptures.set(enclosingNode, captures)
-          }
-
-          const getBody = (n: t.Node): t.Statement[] => {
-            if (t.isProgram(n)) return n.body as t.Statement[]
-            return (n as any).body.body
-          }
-
-          if (usesThis && !captures.thisId) {
-            captures.thisId = t.identifier(nextId())
-            getBody(enclosingNode).unshift(
-              t.variableDeclaration('var', [
-                t.variableDeclarator(t.cloneNode(captures.thisId, true), t.thisExpression())
-              ])
-            )
-          }
-
-          if (usesNewTarget && !captures.newTargetId) {
-            captures.newTargetId = t.identifier(nextId())
-            getBody(enclosingNode).unshift(
-              t.variableDeclaration('var', [
-                t.variableDeclarator(
-                  t.cloneNode(captures.newTargetId, true),
-                  t.metaProperty(t.identifier('new'), t.identifier('target'))
-                )
-              ])
-            )
-          }
-
-          // Replace this/arguments/new.target references in the arrow body
-          if (usesThis && captures.thisId) {
-            path.traverse({
-              ...skipNonArrowVisitors,
-              ArrowFunctionExpression(p: any) { p.skip() },
-              ThisExpression(innerPath: any) {
-                innerPath.replaceWith(t.cloneNode(captures!.thisId!, true))
-              },
-            })
-          }
-
-          if (usesNewTarget && captures.newTargetId) {
-            path.traverse({
-              ...skipNonArrowVisitors,
-              ArrowFunctionExpression(p: any) { p.skip() },
-              MetaProperty(innerPath: any) {
-                if (innerPath.node.meta.name === 'new' && innerPath.node.property.name === 'target') {
-                  innerPath.replaceWith(t.cloneNode(captures!.newTargetId!, true))
-                }
-              },
-            })
-          }
-        }
-      }
-
-      // Convert arrow → FunctionExpression
-      const body = t.isBlockStatement(node.body)
-        ? node.body
-        : t.blockStatement([t.returnStatement(node.body as t.Expression)])
-
-      path.replaceWith(
-        t.functionExpression(
-          null,
-          node.params as any,
-          body,
-          false,
-          node.async
-        )
-      )
-
-      const newNode = path.node as unknown as t.FunctionExpression
-      newNode.extra = { ...node.extra, scriptVmMethod: true, scriptVmArrow: true }
-
+    ThisExpression(path) { captureLexical(path, 'thisId') },
+    MetaProperty(path) {
+      if (path.node.meta.name === 'new' && path.node.property.name === 'target') captureLexical(path, 'newTargetId')
     },
+    ArrowFunctionExpression: { exit(path) {
+      const { node } = path
+      // The VM resolves arguments through the live lexical binding. A concise
+      // method wrapper also keeps the converted arrow non-constructable.
+      const fn = t.functionExpression(null, node.params, node.body as t.BlockStatement, false, node.async)
+      fn.extra = { ...node.extra, scriptVmMethod: true, scriptVmArrow: true }
+      path.replaceWith(atSource(fn, node))
+      path.skip()
+    } },
     CatchClause(path) {
       if (path.node.param && t.isIdentifier(path.node.param)) {
         const name = path.node.param.name
