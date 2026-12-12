@@ -61,6 +61,7 @@ class FunctionBuilder {
   parameterSlots: number[] = []
   simpleParameters = true
   argumentsSlot?: number
+  bareReturnLabel?: string
   annexBFunctions = new WeakSet<t.FunctionDeclaration>()
   // Names of the Annex B var bindings synthesized for block-level functions.
   annexBNames = new Set<string>()
@@ -258,6 +259,7 @@ class ModuleLowerer {
       this.compileStatement(statement, builder, builder.rootScope)
     }
 
+    if (builder.bareReturnLabel) builder.emit({ op: 'label', name: builder.bareReturnLabel })
     const result = builder.allocReg()
     builder.emit({ op: 'load_undefined', dst: result })
     builder.emit({ op: 'return', src: result })
@@ -512,6 +514,14 @@ class ModuleLowerer {
     }
 
     if (t.isReturnStatement(statement)) {
+      // Async generators await "return undefined" but not a bare return.
+      // Route the latter through the implicit epilogue, unwinding finally
+      // blocks and lexical scopes with the existing abrupt-jump instruction.
+      if (!statement.argument && builder.async && builder.generator) {
+        builder.bareReturnLabel ??= builder.label('async_generator_end')
+        builder.emit({ op: 'abrupt_jump', target: builder.bareReturnLabel, scopeDepth: 0 })
+        return
+      }
       const value = statement.argument
         ? this.compileExpression(statement.argument, builder, scope)
         : this.loadUndefined(builder)
