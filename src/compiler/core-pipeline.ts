@@ -25,6 +25,8 @@ export interface ProgramCompileOptions extends OutputOptions {
   stageModule?: (file: t.File) => ProgramArtifact['moduleInstance']
   sharedRuntime?: ProgramArtifact['sharedRuntime']
   hostModule?: ProgramArtifact['hostModule']
+  relativeImportMarker?: string
+  prepareImports?: (file: t.File) => void
   /** Tagged notices from the original modules, before bundling. */
   licenses?: string[]
   /** Produce a source map v3 for the packed program. */
@@ -94,10 +96,11 @@ function validateOutputOptions(options: ProgramCompileOptions): void {
 /** Shared, filesystem-free compiler pipeline used after module resolution. */
 export function compileProgram(source: string | t.File, options: ProgramCompileOptions): CompiledOutput {
   const { filename, format } = options
-  validateOutputOptions(options)
   const parsed = typeof source === 'string'
     ? compileStep('parse', filename, () => parseSource(source, format === 'esm' ? 'module' : 'script'))
     : source
+  if (options.prepareImports) compileStep('bundle', filename, () => options.prepareImports!(parsed))
+  validateOutputOptions(options)
   const licenses = options.stripMetadata || options.aiNotice ? options.licenses ?? collectLicenses(parsed) : []
   const header = buildAiNotice(options.aiNotice, filename)
   const footer = buildLicenseFooter(licenses)
@@ -107,7 +110,7 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
     })
   }
   rejectDirectEval(parsed, filename)
-  const file = compileStep('normalize', filename, () => normalizeAst(parsed, filename))
+  const file = compileStep('normalize', filename, () => normalizeAst(parsed, filename, options.relativeImportMarker))
   const moduleInstance = compileStep('normalize', filename, () => options.stageModule?.(file))
   // Only script output shares the host's global object; modules stay isolated.
   const lowered = compileStep('lower', filename, () => lowerToIR(file, options.exportsIdentifier, format === 'iife'))
@@ -121,7 +124,7 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
   if (options.hostStarExports?.length) artifact.hostStarExports = options.hostStarExports
   if (moduleInstance) artifact.moduleInstance = moduleInstance
   if (options.sharedRuntime) artifact.sharedRuntime = options.sharedRuntime
-  if (options.hostModule && moduleInstance) artifact.hostModule = options.hostModule
+  if (options.hostModule && (moduleInstance || options.hostModule.dynamicImports.length)) artifact.hostModule = options.hostModule
   // Include all header lines before locating bytecode positions for source maps.
   const packed = compileStep('pack', filename, () => packArtifact(artifact, options.runtime, options.stripMetadata))
   const code = header + packed + footer

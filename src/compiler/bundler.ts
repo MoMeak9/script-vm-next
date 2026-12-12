@@ -18,6 +18,7 @@ import * as types from '@babel/types'
 import generator from '@babel/generator'
 import { collectLicenses } from './ai-notice'
 import { validateResourceDeclarations } from './frontend'
+import { rebaseDynamicImports } from './dynamic-import'
 import type { ProgramArtifact } from './types'
 import { resolutionManifests, resolveStaticImports, type ResolvedImport } from './module-resolution'
 import { MappedConcat, type MappedCode } from './sourcemap'
@@ -30,6 +31,8 @@ function generate(ast: types.File, source: string, sourceFileName?: string): Map
 }
 
 export interface BundleOptions {
+  /** Dynamic imports are evaluated relative to the output module. */
+  outputDir?: string
   /** Extra module names to treat as external (not inlined) */
   external?: string[]
   /** Base path for resolving relative imports. Defaults to entry file's directory */
@@ -374,9 +377,11 @@ function transformModule(
   /** Original file name for a source map of the rewritten module, if wanted. */
   sourceFileName?: string,
   /** Read `import.meta` from the host module through the private bridge. */
-  importMeta = false
+  importMeta = false,
+  prepareImports?: (ast: types.File) => void,
 ): { code: string; exportNames: string[]; map?: MappedCode['map'] } {
   const ast = parseModule(source)
+  prepareImports?.(ast)
   let program: import('@babel/traverse').NodePath<types.Program>
   traverse(ast, { Program(p) { program = p; p.stop() } })
 
@@ -713,7 +718,8 @@ function transformCJSModule(
   entryId: string,
   externals: Set<string>,
   entryDir: string,
-  sourceFileName?: string
+  sourceFileName?: string,
+  prepareImports?: (ast: types.File) => void,
 ): { code: string; exportNames: string[]; map?: MappedCode['map'] } {
   const ast = parser.parse(source, {
     sourceType: 'script',
@@ -726,6 +732,7 @@ function transformCJSModule(
     ],
   })
 
+  prepareImports?.(ast)
   const exportNames: string[] = []
   const moduleDir = path.dirname(path.resolve(entryDir, moduleId))
 
@@ -916,6 +923,8 @@ function transformCJSModule(
 // ────────────────────────────────────────────────
 
 export interface BundleResult {
+  dynamicImports: string[]
+  relativeImportMarker?: string
   /** The bundled source code (single string, no import/export) */
   code: string
   /** Export names from the entry module (for ESM output wrapping) */
@@ -950,7 +959,6 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const modules = isCJS
     ? collectCJSModules(absEntry, externals, inputSet)
     : collectModules(absEntry, externals, entryDir, inputSet, options.preserveExternals)
-  const inputs = [...inputSet]
 
   const entryId = path.relative(entryDir, absEntry)
   const { sorted: sortedIds, cyclic } = topoSort(modules, entryId, !isCJS)
@@ -958,10 +966,9 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const nativeOrder = isCJS ? [] : nativeDependencyOrder(modules, entryId, entryDir)
   const moduleExports = isCJS ? undefined : collectModuleExports(modules, sortedIds, externals, entryDir)
   const usedNames = new Set<string>()
-  if (!isCJS) {
-    for (const mod of modules.values()) {
-      traverse(parseModule(mod.source), { Identifier(p) { usedNames.add(p.node.name) }, noScope: true })
-    }
+  for (const mod of modules.values()) {
+    const ast = isCJS ? parser.parse(mod.source, { sourceType: 'script' }) : parseModule(mod.source)
+    traverse(ast, { Identifier(p) { usedNames.add(p.node.name) }, noScope: true })
   }
   const uniqueName = (preferred: string) => {
     let name = preferred
@@ -972,14 +979,19 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const notifyIdentifier = uniqueName('__scriptvmNotifyExports')
   const registryIdentifier = isCJS ? '__m' : uniqueName('__m')
   const exportsIdentifier = isCJS ? '__exports' : uniqueName('__exports')
+  const relativeImportMarker = uniqueName('__scriptvmRelativeImport')
+  const dynamicImports = new Set<string>()
   const hostImports = new Map(nativeOrder.map((url, index) => [url, { index, names: new Set<string>() }]))
   const transform = (source: string, id: string, entry: string, external: Set<string>, dir: string, file: string) => {
     const sourceFileName = options.sourceMap ? file : undefined
-    return isCJS ? transformCJSModule(source, id, entry, external, dir, sourceFileName)
-      : transformModule(source, id, entry, external, dir, moduleExports!.get(id)!, notifyIdentifier, registryIdentifier, exportsIdentifier, cyclic, modules, hostImports, sourceFileName)
+    const prepare = (ast: types.File) => rebaseDynamicImports(
+      ast, file, options.outputDir ?? path.dirname(absEntry), relativeImportMarker, dynamicImports,
+      inputSet, options.preserveExternals ? externals : undefined)
+    return isCJS ? transformCJSModule(source, id, entry, external, dir, sourceFileName, prepare)
+      : transformModule(source, id, entry, external, dir, moduleExports!.get(id)!, notifyIdentifier, registryIdentifier, exportsIdentifier, cyclic, modules, hostImports, sourceFileName, false, prepare)
   }
-  const notifyMetadata = () => isCJS ? { inputs } : {
-    inputs,
+  const notifyMetadata = () => isCJS ? { inputs: [...inputSet] } : {
+    inputs: [...inputSet],
     notifyIdentifier,
     exportsIdentifier,
     hostImports: [...hostImports].map(([source, item]) => ({ source, names: [...item.names] })),
@@ -1000,6 +1012,7 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const body = (piece: MappedCode) => { out.addMapped(piece); out.add('\n') }
   const result = (entryExports: string[]): BundleResult => ({
     code: out.toString(), entryExports, ...notifyMetadata(),
+    dynamicImports: [...dynamicImports], relativeImportMarker,
     licenses: sortedIds.flatMap(id => modules.get(id)!.licenses),
     ...(options.sourceMap ? { map: out.toMap() } : {}),
   })
@@ -1080,8 +1093,6 @@ export interface ModuleSourceBundle extends Omit<BundleResult, 'inputs'> {
   /** Exports whose host binding exists before evaluation, as in native ESM. */
   functionExports: string[]
   varExports: string[]
-  /** Literal `import()` specifiers, emitted as analyzable host imports. */
-  dynamicImports: string[]
   /** Whether the module reads `import.meta` (served by the host module). */
   importMeta: boolean
   /** Static `import.meta.hot` usages the host's HMR analysis must see. */

@@ -1354,7 +1354,10 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
       if (isChain(callee)) {
         path.replaceWith(desugarOptionalChain(path, callee, nextId, 'call'))
       } else if (t.isImport(callee)) {
-        node.callee = t.identifier('__vm_import')
+        node.callee = t.identifier(node.arguments.length > 1
+          ? '@script-vm/intrinsic/ImportWithOptions' : '@script-vm/intrinsic/DynamicImport')
+      } else if (relativeImportMarker && t.isIdentifier(callee, { name: relativeImportMarker })) {
+        node.callee = t.identifier('@script-vm/intrinsic/RelativeSpecifier')
       } else if (!t.isSuper(callee) && !(t.isMemberExpression(callee) && t.isSuper(callee.object))
         && node.arguments.some(arg => t.isSpreadElement(arg))) {
         const ref = callReference(callee as t.Expression, () => {

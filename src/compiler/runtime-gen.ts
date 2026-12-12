@@ -22,7 +22,7 @@ let fullRuntimeSource: string | undefined
 
 function generateFullRuntimeSource(): string {
   return `
-function __scriptvmRun(metadata, globalObject) {
+function __scriptvmRun(metadata, globalObject, __vm_import) {
   var OPCODES = ${JSON.stringify(OPCODES)};
   var BINARY_OPS = ${JSON.stringify(BINARY_OPS)};
   var UNARY_OPS = ${JSON.stringify(UNARY_OPS)};
@@ -136,6 +136,16 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
   ${withRuntimeSource}
   ${objectRuntimeSource}
   function toTemplateString(value) { return \`\${value}\`; }
+  // Let the native loader perform ToString after evaluating the options.
+  // Delayed conversion also preserves a rejected promise on coercion errors.
+  function relativeSpecifier(value, base) {
+    return { __proto__: null, toString: function() {
+      var s = toTemplateString(value)
+      if (s[0] === '.' && (s.length === 1 || s[1] === '/' || s[1] === '.' && (s.length === 2 || s[2] === '/'))) return base + s
+      if (s[0] === '/' || /^[a-z][a-z0-9+.\\-]*:/i.test(s)) return s
+      throw new intrinsicTypeError('Cannot resolve a computed package import from an inlined module. Use a literal specifier or compileModule.')
+    } }
+  }
   function readGlobal(name) {
     // Ordinary globals (including script var bindings) skip the intrinsic
     // switch, and the existence check only matters when the read is undefined.
@@ -145,6 +155,9 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       return value;
     }
     switch (name) {
+      case '@script-vm/intrinsic/DynamicImport': return __vm_import;
+      case '@script-vm/intrinsic/ImportWithOptions': return __vm_import;
+      case '@script-vm/intrinsic/RelativeSpecifier': return relativeSpecifier;
       case '@script-vm/intrinsic/Object': return compilerObject;
       case '@script-vm/intrinsic/WeakMap': return intrinsicWeakMap;
       case '@script-vm/intrinsic/WeakSet': return intrinsicWeakSet;

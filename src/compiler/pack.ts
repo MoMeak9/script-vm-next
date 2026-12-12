@@ -122,9 +122,17 @@ function sharedRuntimeBinding(artifact: ProgramArtifact): string {
  * them; other values fall back to a dynamic `import(value)`.
  */
 function dynamicImportFunction(artifact: ProgramArtifact): string {
-  const cases = (artifact.hostModule?.dynamicImports ?? [])
-    .map(specifier => `case ${JSON.stringify(specifier)}: return import(${JSON.stringify(specifier)});`)
-  return `function(s) { switch (s) { ${cases.join(' ')} } return import(s); }`
+  const requirements = analyzeRuntimeRequirements(artifact)
+  if (!requirements.needsDynamicImport) return ''
+  const dispatch = (options: string) => {
+    const cases = (artifact.hostModule?.dynamicImports ?? [])
+      .map(specifier => `case ${JSON.stringify(specifier)}: return import(${JSON.stringify(specifier)}${options});`)
+    return `switch (s) { ${cases.join(' ')} } return import(s${options});`
+  }
+  const withOptions = requirements.intrinsics.includes('@script-vm/intrinsic/ImportWithOptions')
+  const plain = !withOptions || requirements.intrinsics.includes('@script-vm/intrinsic/DynamicImport')
+  const optionsBranch = withOptions ? `if (arguments.length > 1) { ${dispatch(', options')} }` : ''
+  return `, function(s, options) { ${optionsBranch} ${plain ? dispatch('') : ''} }`
 }
 
 export function packArtifact(artifact: ProgramArtifact, runtimeMode: RuntimeMode = 'auto', stripMetadata = false): string {
@@ -186,25 +194,18 @@ __vm_bridge.getGlobal = function(name, allowMissing) {
 };
 var __vm_scope = new Proxy(__vm_global, { get: function(target, key) {
   if (key === ${JSON.stringify(artifact.notifyIdentifier)}) return __vm_bridge;
-  if (key === '__vm_import' && __vm_dynamicImport) return __vm_dynamicImport;
   return __vm_getGlobal(target, key);
 }, has: function(target, key) {
-  return key === ${JSON.stringify(artifact.notifyIdentifier)} || key === '__vm_import' && Boolean(__vm_dynamicImport) || __vm_hasGlobal(target, key);
+  return key === ${JSON.stringify(artifact.notifyIdentifier)} || __vm_hasGlobal(target, key);
 } });`
     : 'var __vm_scope = __vm_global;'
   const invocation = `(function(__vm_notify){${JS_PREAMBLE}
 __vm_global.require = typeof require !== 'undefined' ? require : __vm_global.require;
 __vm_global.module = typeof module !== 'undefined' ? module : __vm_global.module;
 __vm_global.exports = typeof exports !== 'undefined' ? exports : __vm_global.exports;
-${analyzeRuntimeRequirements(artifact).needsDynamicImport
-    // A module scope keeps its own hook, so modules resolve relative to themselves.
-    ? artifact.notifyIdentifier
-      ? `var __vm_dynamicImport = ${dynamicImportFunction(artifact)};`
-      : `__vm_global.__vm_import = ${dynamicImportFunction(artifact)};`
-    : 'var __vm_dynamicImport;'}
 ${scope}
 ${runtime}
-return __scriptvmRun(${metadata}, __vm_scope);
+return __scriptvmRun(${metadata}, __vm_scope${dynamicImportFunction(artifact)});
 })(${artifact.format === 'esm' ? '__vm_sync' : 'function(value) { return value; }'})`
 
   if (artifact.format === 'esm') {

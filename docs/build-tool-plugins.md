@@ -103,7 +103,7 @@ pnpm test:e2e demo/e2e/plugin-hmr.spec.ts
 
 ## 适用边界
 
-- `compileModule()` 保留原始导入路径、`export *`、`import.meta` 和字面量 `import()`。暂不支持 import attributes 和顶层 `await`。导出函数的首次转发及模块求值期间的回调读取差异见[兼容性矩阵](compatibility.md)。
+- `compileModule()` 保留原始导入路径、`export *`、`import.meta` 和字面量 `import()`，动态导入的第二参数交给宿主处理。暂不支持静态导入属性和顶层 `await`。循环依赖中的回调按各导出的初始化进度读取绑定，详见[兼容性矩阵](compatibility.md)。
 - 逐模块插件加载共享运行时时，宿主可能尚未提供所有模块，因此插件使用 `full`。若能提前收集整批模块的需求，可用[共享运行时 API](runtime-assembly.md#sharing-an-interpreter-between-modules)生成 `auto` 解释器。
 - Source map 覆盖指令起点。解释器和包装代码不参与映射，VM 异常栈暂不报告原始源码位置。
 - 产物沿用宿主全局对象和执行权限。这里的验证属于[仓库内集成案例](integrations.md)，不代表外部生产采用。新增宿主或模式须有最小示例并通过自动化验收后，才列为已支持。

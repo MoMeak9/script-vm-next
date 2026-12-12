@@ -120,3 +120,123 @@ describe('module evaluation across native ESM cycles', () => {
   })
 })
 
+describe('dynamic imports in generated modules', () => {
+  const files = {
+    'main.mjs': `import { load } from './entry.mjs'; console.log(JSON.stringify(await load()))`,
+    'entry.mjs': `import { load } from './lib/loader.mjs'; export { load }`,
+    'lib/loader.mjs': `
+      export async function load() {
+        const name = './leaf.mjs'
+        const a = await import('./leaf.mjs')
+        const b = await import(name)
+        const c = await import(\`./leaf.mjs\`)
+        let error
+        try { await import('./missing.mjs') } catch(e) { error = e.code }
+        return [a.value, a === b, b === c, globalThis.loads, error]
+      }
+    `,
+    'leaf.mjs': 'export const value = 9',
+    'missing.mjs': 'export const unexpected = 1',
+    'lib/leaf.mjs': 'globalThis.loads = (globalThis.loads || 0) + 1; export const value = 42',
+  }
+  it('keeps the original importer for literal, template and computed paths, including relocation', () => {
+    const dir = fixture(files)
+    const expected = run(dir)
+    const code = compile(join(dir, 'entry.mjs'), null).code
+    expect(expected).toBe('[42,true,true,1,"ERR_MODULE_NOT_FOUND"]')
+    expect(run(fixture({ ...files, 'entry.mjs': code }))).toBe(expected)
+  })
+  it('resolves relative to the original source when writing to another directory', () => {
+    const dir = fixture(files)
+    const out = fixture({ 'main.mjs': files['main.mjs'] })
+    compile(join(dir, 'entry.mjs'), join(out, 'entry.mjs'))
+    expect(run(out)).toBe(run(dir))
+  })
+  it('pins literal package requests to the importing dependency without eagerly evaluating it', () => {
+    const sources = {
+      ...files,
+      'lib/loader.mjs': "export async function load() { return (await import('lazy-pkg')).value }",
+      'lib/node_modules/lazy-pkg/package.json': '{"name":"lazy-pkg","type":"module","exports":"./index.js"}',
+      'lib/node_modules/lazy-pkg/index.js': 'export const value = 42',
+      'node_modules/lazy-pkg/package.json': '{"name":"lazy-pkg","type":"module","exports":"./index.js"}',
+      'node_modules/lazy-pkg/index.js': 'export const value = 9',
+    }
+    const dir = fixture(sources)
+    const { code, watchFiles } = compile(join(dir, 'entry.mjs'), null)
+    expect(watchFiles).toContain(join(dir, 'lib/node_modules/lazy-pkg/package.json'))
+    expect(run(fixture({ ...sources, 'entry.mjs': code }))).toBe('42')
+  })
+  it('does not silently pick another package when a moved request cannot be resolved', () => {
+    const dir = fixture({ ...files, 'lib/loader.mjs': "export function load() { return import('missing-p0-package') }" })
+    expect(() => compile(join(dir, 'entry.mjs'), null)).toThrowError(expect.objectContaining({
+      code: 'UNSUPPORTED_MODULE', filename: join(dir, 'lib/loader.mjs'), line: 1,
+    }))
+  })
+  it('converts computed names after options evaluation and rejects throwing conversions asynchronously', () => {
+    const dir = fixture({
+      ...files,
+      'lib/loader.mjs': `
+        const __vm_import = () => null, __scriptvmRelativeImport = () => null
+        export async function load() {
+          const log = []
+          const value = { [Symbol.toPrimitive](hint) { log.push(hint); return './leaf.mjs' } }
+          const a = await import(value, (log.push('options'), {}))
+          const b = import({ toString() { throw Error('bad') } })
+          log.push('after')
+          try { await b } catch(e) { log.push(e.message) }
+          return [a.value, log]
+        }
+      `,
+    })
+    const expected = run(dir)
+    expect(expected).toBe('[42,["options","string","after","bad"]]')
+    const entry = join(dir, 'entry.mjs')
+    const output = compile(entry, null, { stripMetadata: true })
+    writeFileSync(entry, output.code)
+    expect(run(dir)).toBe(expected)
+  })
+  it('keeps import hooks private when several modules share an interpreter', () => {
+    const sources = {
+      'main.mjs': `import { load as first } from './one/api.mjs'; import { load as second } from './two/api.mjs';
+        console.log(JSON.stringify([await first(), await second(), await first(), '__vm_import' in globalThis]))`,
+      'one/api.mjs': "export const load = () => import('./data.mjs').then(m => m.x)",
+      'two/api.mjs': "export const load = () => import('./data.mjs').then(m => m.x)",
+      'one/data.mjs': 'export const x = 1',
+      'two/data.mjs': 'export const x = 2',
+    }
+    const dir = fixture(sources)
+    const expected = run(dir)
+    writeFileSync(join(dir, 'runtime.mjs'), createSharedRuntime().code)
+    for (const name of ['one/api.mjs', 'two/api.mjs'] as const) {
+      writeFileSync(join(dir, name), compileModule(sources[name], {
+        filename: name, sharedRuntime: 'import', runtimeImport: '../runtime.mjs',
+      }).code)
+    }
+    expect(run(dir)).toBe(expected)
+  })
+  it('preserves import options and runs each getter once', () => {
+    const sources = {
+      'main.mjs': files['main.mjs'],
+      'entry.mjs': `
+        export async function load() {
+          let count = 0
+          const opts = { get with() { count++; return { type: 'json' } } }
+          const a = await import('./data.json', opts)
+          const b = await import('./data.json', {with:{type:'json'}})
+          let synchronous = true, error
+          const p = import('./data.json', { get with() { throw Error('options') } })
+            .catch(e => { error = [e.message, synchronous] })
+          synchronous = false
+          await p
+          return [a.default.x, a === b, count, error]
+        }
+      `,
+      'data.json': '{"x":42}',
+    }
+    const expected = compare(sources, ['entry.mjs'], false)
+    compare(sources, ['entry.mjs'], true)
+    const dir = fixture(sources)
+    const code = compile(join(dir, 'entry.mjs'), null).code
+    expect(run(fixture({ ...sources, 'entry.mjs': code }))).toBe(expected)
+  })
+})

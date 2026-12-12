@@ -170,7 +170,8 @@ export function analyzeRuntimeRequirements(artifact: ProgramArtifact): RuntimeRe
             if (kind === 'name' && (opcode === 'LOAD_GLOBAL' || opcode === 'TYPEOF_GLOBAL')) {
               const name = constantPool[value] as string
               if (name.startsWith('@script-vm/intrinsic/')) intrinsics.add(name)
-              if (name === '__vm_import') needsDynamicImport = true
+              if (name === '__vm_import' || name === '@script-vm/intrinsic/DynamicImport'
+                || name === '@script-vm/intrinsic/ImportWithOptions') needsDynamicImport = true
             }
             break
           case 'flag':

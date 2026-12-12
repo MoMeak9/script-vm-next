@@ -269,6 +269,21 @@ describe('Vite plugin, entry mode', () => {
 })
 
 describe('Vite plugin, per-module mode', () => {
+  it('resolves an inlined loader against its own directory and splits its literal import', async () => {
+    const source = temporaryDirectory('script-vm-vite-dynamic-')
+    const out = temporaryDirectory('script-vm-vite-dynamic-out-')
+    mkdirSync(path.join(source, 'lib'))
+    writeFileSync(path.join(source, 'entry.mjs'), "export { load } from './lib/load.mjs'")
+    writeFileSync(path.join(source, 'lib/load.mjs'), "export function load() { return import('./data.mjs') }")
+    writeFileSync(path.join(source, 'lib/data.mjs'), 'export const value = 42')
+    writeFileSync(path.join(source, 'data.mjs'), 'export const value = 9')
+    await build(viteConfig(source, out, true))
+    const url = pathToFileURL(path.join(out, 'entry.mjs')).href
+    const entry = await import(/* @vite-ignore */ url)
+    expect((await entry.load()).value).toBe(42)
+    expect(readdirSync(out).length).toBeGreaterThan(1)
+  }, 60_000)
+
   function writePerModuleFixture(): string {
     const source = temporaryDirectory('script-vm-vite-module-')
     const files: Record<string, string> = {
