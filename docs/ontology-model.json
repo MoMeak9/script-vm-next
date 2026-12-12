@@ -33,6 +33,12 @@
       "attributes": ["attr.test262-baseline.scope"]
     },
     {
+      "id": "entity.acceptance-evidence",
+      "name": "Production acceptance",
+      "bounded_question": "Does the packed release satisfy the production checklist across entry points, deployment behaviors, browsers and regression budgets?",
+      "attributes": ["attr.acceptance-evidence.matrix", "attr.acceptance-evidence.budgets"]
+    },
+    {
       "id": "entity.playground",
       "name": "Browser playground",
       "bounded_question": "How is the browser playground used, isolated and deployed?",
@@ -83,6 +89,8 @@
     {"id": "attr.semantic-area.verification", "name": "Verification coverage", "owner": "entity.semantic-area"},
     {"id": "attr.runtime-assembly.mode", "name": "Runtime mode (auto | full)", "owner": "entity.runtime-assembly"},
     {"id": "attr.test262-baseline.scope", "name": "Selected scope and exclusions", "owner": "entity.test262-baseline"},
+    {"id": "attr.acceptance-evidence.matrix", "name": "Entry, bundler and browser matrix", "owner": "entity.acceptance-evidence"},
+    {"id": "attr.acceptance-evidence.budgets", "name": "Recorded metrics and regression budgets", "owner": "entity.acceptance-evidence"},
     {"id": "attr.playground.isolation", "name": "Execution isolation", "owner": "entity.playground"},
     {"id": "attr.release-process.validation", "name": "Release validation", "owner": "entity.release-process"},
     {"id": "attr.integration-evidence.acceptance", "name": "Case acceptance rules", "owner": "entity.integration-evidence"},
@@ -99,6 +107,7 @@
     {"id": "rel.compatibility-describes-package", "type": "describes", "from": "entity.compatibility-matrix", "to": "entity.package"},
     {"id": "rel.runtime-assembly-configures-package", "type": "configures", "from": "entity.runtime-assembly", "to": "entity.package"},
     {"id": "rel.test262-verifies-compatibility", "type": "verifies", "from": "entity.test262-baseline", "to": "entity.compatibility-matrix"},
+    {"id": "rel.acceptance-verifies-release", "type": "verifies", "from": "entity.acceptance-evidence", "to": "entity.package"},
     {"id": "rel.playground-demonstrates-package", "type": "demonstrates", "from": "entity.playground", "to": "entity.package"},
     {"id": "rel.release-publishes-package", "type": "publishes", "from": "entity.release-process", "to": "entity.package"},
     {"id": "rel.integration-evidences-package", "type": "evidences", "from": "entity.integration-evidence", "to": "entity.package"},
@@ -127,6 +136,11 @@
       "id": "rule.test262-is-selected-baseline",
       "statement": "The Test262 baseline is a selected, pinned, script-only subset run in both runtime modes with no allowed failures; passing it does not establish complete ES2015 compatibility.",
       "traces": ["docs/test262.md"]
+    },
+    {
+      "id": "rule.acceptance-uses-packed-artifact",
+      "statement": "Production acceptance installs the packed tarball in a clean consumer and records the compiler version, tarball hash, Node and browser versions, sample counts, quantiles and hardware with every metric; budget failures fail the command.",
+      "traces": ["docs/acceptance.md", "scripts/acceptance.mjs", "scripts/acceptance/driver.mjs"]
     },
     {
       "id": "rule.tutorials-mark-simplification",
@@ -177,6 +191,7 @@
     {"path": "docs/static-module-linking.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
     {"path": "docs/runtime-assembly.md", "elements": ["entity.runtime-assembly", "attr.runtime-assembly.mode", "rel.runtime-assembly-configures-package", "rule.runtime-auto-default"]},
     {"path": "docs/test262.md", "elements": ["entity.test262-baseline", "attr.test262-baseline.scope", "rel.test262-verifies-compatibility", "rule.test262-is-selected-baseline"]},
+    {"path": "docs/acceptance.md", "elements": ["entity.acceptance-evidence", "attr.acceptance-evidence.matrix", "attr.acceptance-evidence.budgets", "rel.acceptance-verifies-release", "rule.acceptance-uses-packed-artifact"]},
     {"path": "docs/playground.md", "elements": ["entity.playground", "attr.playground.isolation", "rel.playground-demonstrates-package"]},
     {"path": "docs/releasing.md", "elements": ["entity.release-process", "attr.release-process.validation", "rel.release-publishes-package"]},
     {"path": "docs/integrations.md", "elements": ["entity.integration-evidence", "attr.integration-evidence.acceptance", "rel.integration-evidences-package", "rule.integration-case-reproducible"]},

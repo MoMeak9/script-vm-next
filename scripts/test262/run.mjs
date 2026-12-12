@@ -77,7 +77,9 @@ export function failureTaxonomy(results) {
 }
 
 export function executionEnvironment() {
+  const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
   return {
+    compiler: manifest.version,
     node: process.versions.node,
     v8: process.versions.v8,
     unicode: process.versions.unicode ?? null,

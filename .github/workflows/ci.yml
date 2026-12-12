@@ -13,8 +13,9 @@ jobs:
   core:
     name: Node.js ${{ matrix.node }}
     runs-on: ubuntu-latest
-    # The ES2015 Test262 gate alone takes about 6-10 minutes per Node version.
-    timeout-minutes: 30
+    # The script/async Test262 gate runs 57,678 variants in both runtime modes
+    # and dominates this job on a 4-vCPU runner.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +42,8 @@ jobs:
         run: pnpm test:test262
       - name: Run pinned Test262 module gate across native, bundled, mixed and per-module graphs
         run: pnpm test:test262:modules
+      - name: Run the packed tarball through the API, CLI and Babel acceptance entries
+        run: pnpm test:acceptance -- --node-only
       - name: Save Test262 reports
         if: always()
         uses: actions/upload-artifact@v6
@@ -55,7 +58,7 @@ jobs:
   package-and-browser:
     name: Node.js 24 / package and browser
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 75
     env:
       npm_config_registry: https://registry.npmjs.org
       pnpm_config_verify_deps_before_run: 'false'
@@ -107,10 +110,20 @@ jobs:
           path: artifacts/plugin-hosts.json
           if-no-files-found: ignore
           retention-days: 7
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+      - name: Install Chromium, Firefox and WebKit
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
       - name: Build and test playground
         run: pnpm test:e2e
+      - name: Run production acceptance with all browsers and matching gate reports
+        run: pnpm test:acceptance -- --browsers=chromium,firefox,webkit --require-gates
+      - name: Save acceptance report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: acceptance-node-24
+          path: artifacts/acceptance.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Save verified npm tarball
         uses: actions/upload-artifact@v6
         with:

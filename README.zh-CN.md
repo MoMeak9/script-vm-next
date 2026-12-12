@@ -217,7 +217,7 @@ npx @momeak/script-vm-next --help
 
 直接将普通 JavaScript 传给源码 API、文件 API 或 CLI 即可。已支持功能的兼容处理默认由编译器和运行时内部完成，调用方无需配置 Babel、额外增加转译步骤或改写源代码。剩余缺口属于编译器和运行时需要继续补齐的工作，统一记录在[兼容性矩阵（英文）](docs/compatibility.md)。
 
-ES6 指 ES2015。[Test262 基线](docs/test262.md)以门禁方式覆盖 10,854 个 ES2015 语言测试文件；模块审计中 294 个 ES2015 模块用例通过 289 个，其余 5 个在 Node 原生执行时就失败。`with` 语句与脚本全局声明遵循规范。直接 `eval` 在编译期被拒绝，间接 `eval` 与 `Function` 构造器在宿主全局作用域中执行；尾调用优化不在范围内。后续版本（异步函数、类字段、可选链等）的覆盖范围单独记录，且较窄。生成程序使用宿主提供的 `Promise`、`Map`、`Symbol` 等内置对象；当前包不提供 polyfill 层。
+ES6 指 ES2015。[Test262 基线](docs/test262.md)以门禁方式覆盖 10,854 个 ES2015 脚本用例、4,254 个异步 ES2016+ 脚本用例和 289 个 ES2015 模块用例（每个运行时 28,839 个脚本/异步执行变体）；模块入口另有原生、打包、混合与逐模块图四种对照。`with` 语句与脚本全局声明遵循规范。直接 `eval` 在编译期被拒绝，间接 `eval` 与 `Function` 构造器在宿主全局作用域中执行；尾调用优化不在范围内。后续版本（异步函数、类字段、可选链等）的覆盖范围单独记录，且较窄。生成程序使用宿主提供的 `Promise`、`Map`、`Symbol` 等内置对象；当前包不提供 polyfill 层。
 
 ## 开发与验证
 
@@ -231,11 +231,16 @@ pnpm typecheck
 pnpm test:unit
 pnpm test:package
 pnpm test:plugins
+pnpm test:test262
+pnpm test:test262:modules
 pnpm exec playwright install chromium
 pnpm test:e2e
+pnpm test:acceptance
 ```
 
-`pnpm test` 会先构建，再运行编译器测试。已有构建产物时，可以使用 `pnpm test:unit` 避免重复构建。`pnpm test:e2e` 会构建演示页、启动预览服务并在 Chromium 中测试。Linux 环境可能需要运行 `pnpm exec playwright install --with-deps chromium`，同时安装浏览器依赖的系统库。
+`pnpm test` 会先构建，再运行编译器测试。已有构建产物时，可以使用 `pnpm test:unit` 避免重复构建。`pnpm test:test262` 在两种运行时模式下执行固定的脚本与异步 Test262 入口；`pnpm test:test262:modules` 以原生、打包、混合和逐模块图四种方式运行模块门禁。`pnpm test:e2e` 会构建演示页、启动预览服务并在 Chromium 中测试。Linux 环境可能需要运行 `pnpm exec playwright install --with-deps chromium`，同时安装浏览器依赖的系统库。
+
+`pnpm test:acceptance` 会打包当前构建、在干净目录安装 tarball，并用[代表性应用](examples/acceptance-app/README.md)依次经过源码 API、文件 API、模块 API、CLI、五个构建器（入口与逐模块模式）和 Chromium。所有结果都与原生执行对照，同时记录编译耗时、冷启动、热执行、峰值内存和压缩体积；超出回归预算时命令失败。安装 Firefox 与 WebKit 后，可加 `-- --browsers=chromium,firefox,webkit --require-gates` 运行完整矩阵；方法与预算见[生产验收（英文）](docs/acceptance.md)。
 
 开发演示页：
 
@@ -250,7 +255,7 @@ pnpm demo:build
 pnpm demo:preview
 ```
 
-[CI 工作流](.github/workflows/ci.yml) 在 Node.js 20、22、24 上验证编译器；Node.js 24 还会运行 lint、类型检查、独立安装包验收和浏览器测试。Pages 与 npm 发布工作流使用相同的验收门槛，并部署该次验收产出的文件。剩余维护者配置和发布步骤见[发布指南（英文）](docs/releasing.md)。
+[CI 工作流](.github/workflows/ci.yml) 在 Node.js 20、22、24 上验证编译器；Node.js 24 还会运行 lint、类型检查、独立安装包验收、五个构建器、Test262 脚本/异步与模块门禁，以及浏览器与生产验收。Pages 与 npm 发布工作流使用相同的验收门槛，并部署该次验收产出的文件。剩余维护者配置和发布步骤见[发布指南（英文）](docs/releasing.md)。
 
 ## 集成案例与外部反馈
 
@@ -262,7 +267,7 @@ Apache-2.0 授权已补齐，接下来按“Beta 发布与干净安装验证 →
 
 源代码 → 可选的 Node 模块打包 → Babel 解析与规范化 → 寄存器式 IR → 字节码与运行时需求 → 编译期按需组装运行时 → 输出包装。
 
-从[文档导航](docs/README.md)开始阅读，索引会标明每份文档的语言。[架构概览](docs/01-architecture-overview.md)与[系列教程](docs/00-tutorial-guide.md)目前为简体中文，[兼容性矩阵](docs/compatibility.md)目前为英文。目前已接入[固定版本的 Test262 基线](docs/test262.md)，在 Node.js 20、22、24 上执行语言测试中的 ES2015 脚本子集，共 10,854 个测试文件（20,463 个执行变体）。后续工作包括覆盖后续语言版本、增加原生 JavaScript 与 VM 的差分回归测试，以及验证实际应用代码。稳定版需要足以支撑其语言支持范围的验证证据，打包与演示页本身不能证明语言语义完整。
+从[文档导航](docs/README.md)开始阅读，索引会标明每份文档的语言。[架构概览](docs/01-architecture-overview.md)与[系列教程](docs/00-tutorial-guide.md)目前为简体中文，[兼容性矩阵](docs/compatibility.md)目前为英文。目前已接入[固定版本的 Test262 基线](docs/test262.md)，在 Node.js 20、22、24 上执行 10,854 个 ES2015 脚本用例、4,254 个异步 ES2016+ 脚本用例和 289 个 ES2015 模块用例，并另有[生产验收](docs/acceptance.md)检查安装包的入口、构建器、浏览器和性能预算。后续工作包括覆盖更多语言版本与边界、扩大差分回归，以及收录经核实的外部项目反馈。稳定版需要足以支撑其语言支持范围的验证证据，打包与演示页本身不能证明语言语义完整。
 
 ## 许可证
 

@@ -42,6 +42,8 @@ The playground is deployed through GitHub Actions to GitHub Pages. The project u
   `authority-id: reference.ai-usage-notice`
 - [Test262 baseline / Test262 基线](test262.md) — English — Pinned upstream tests, runner, scope and known exclusions / 固定上游版本、执行器、范围与已知排除项\
   `authority-id: testing.test262`
+- [Production acceptance / 生产验收](acceptance.md) — English — Packed tarball, entry points, deployment behaviors, browsers and regression budgets / 安装包入口、部署行为、浏览器与回归预算\
+  `authority-id: testing.acceptance`
 - [Browser playground / 浏览器演示页](playground.md) — English — Usage, execution isolation, Pages deployment / 使用、执行隔离、Pages 部署\
   `authority-id: reference.playground`
 - [Release guide / 发布指南](releasing.md) — English — Package validation, license and npm publishing setup / 安装包验收、许可证与 npm 发布配置\

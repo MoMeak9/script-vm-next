@@ -226,7 +226,9 @@ __vm_bridge.namespace = (function(Object, Proxy, Reflect, toStringTag) {
 })(Object, Proxy, Reflect, Symbol.toStringTag);
 __vm_bridge.meta = ${artifact.hostModule?.importMeta ? 'import.meta' : 'undefined'};
 ${artifact.moduleInstance?.awaitable ? '__vm_bridge.await = function(value) { return new __vm_AwaitRecord(value); };' : ''}
-__vm_bridge.imports = [${(artifact.hostImports ?? []).map((_, index) => `__vm_import_${index}`).join(', ')}];
+// Namespace variables stay live: host bundle cycles may initialize them after this wrapper.
+__vm_bridge.imports = [];
+${(artifact.hostImports ?? []).map((_, index) => `Object.defineProperty(__vm_bridge.imports, ${index}, { get: function() { return __vm_import_${index}; } });`).join('\n')}
 var __vm_hasGlobal = Reflect.has, __vm_getGlobal = Reflect.get, __vm_ReferenceError = ReferenceError;
 __vm_bridge.getGlobal = function(name, allowMissing) {
   if (__vm_hasGlobal(__vm_global, name)) return __vm_getGlobal(__vm_global, name);

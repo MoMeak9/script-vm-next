@@ -16,7 +16,7 @@ pnpm test:test262            # runner self-tests, then script + async in both ru
 pnpm test:test262:modules    # pinned module gate: native, bundled, mixed, per-module graph
 ```
 
-`test:test262` first runs 31 tests of the runner and its failure paths, then executes the corpus in both runtime modes. The commands use local files only and never download tests. They write detailed results, declared features, strict/sloppy mode, runtime mode, edition, entry point, failure engine and revision to `artifacts/test262/report.json` and `artifacts/test262/module-report.json`. Each report records the full Node, V8, Unicode and ICU versions, the upstream revision, selection notes, execution entry, filters, timeouts and per-entry/per-edition denominators. CI uploads a separate report set for each Node version, including failed runs when a report was produced.
+`test:test262` first runs 31 tests of the runner and its failure paths, then executes the corpus in both runtime modes. The commands use local files only and never download tests. They write detailed results, declared features, strict/sloppy mode, runtime mode, edition, entry point, failure engine, compiler version and revision to `artifacts/test262/report.json` and `artifacts/test262/module-report.json`. Each report records the full Node, V8, Unicode and ICU versions, the upstream revision, selection notes, execution entry, filters, timeouts and per-entry/per-edition denominators. CI uploads a separate report set for each Node version, including failed runs when a report was produced. [Production acceptance](acceptance.md) with `--require-gates` refuses gate reports that name a different compiler version or contain failures, skips or timeouts.
 
 For a focused local rerun after building:
 

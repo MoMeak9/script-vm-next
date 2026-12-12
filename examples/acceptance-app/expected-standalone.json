@@ -1,0 +1,15 @@
+{
+  "counter": 9,
+  "counterInstances": 1,
+  "summary": {
+    "amounts": [2, 10, 21],
+    "names": ["ALPHA", "BETA", "GAMMA"],
+    "total": 33
+  },
+  "race": {
+    "winner": "fast",
+    "order": ["fast", "slow"],
+    "statuses": ["fulfilled", "rejected"],
+    "failure": "failure"
+  }
+}

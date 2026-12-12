@@ -358,6 +358,30 @@ describe('Vite plugin, per-module mode', () => {
     expect(await observe(scriptVmNext({ mode: 'per-module', entries: 'src/main.mjs' }))).toEqual(native)
   }, 60_000)
 
+  it('links namespace imports between two protected modules in a cycle', async () => {
+    const source = temporaryDirectory('script-vm-vite-protected-cycle-')
+    mkdirSync(path.join(source, 'src'))
+    // The host flattens modules into one file and initializes the namespace
+    // variables in bundle order. A protected module's import bridge must read
+    // the namespace lazily, not snapshot it while the cycle is still linking.
+    writeFileSync(path.join(source, 'src/main.mjs'), "import { bump } from './a.mjs';\nexport default bump();\n")
+    writeFileSync(path.join(source, 'src/a.mjs'), [
+      "import { readB } from './b.mjs';",
+      'export let visits = 0;',
+      'export function bump() { visits += 1; return readB(); }',
+      '',
+    ].join('\n'))
+    writeFileSync(path.join(source, 'src/b.mjs'), [
+      "import { visits } from './a.mjs';",
+      'export function readB() { return visits + 1; }',
+      '',
+    ].join('\n'))
+    const out = temporaryDirectory('script-vm-vite-protected-cycle-out-')
+    await build(moduleConfig(source, out, scriptVmNext({ mode: 'per-module', include: ['src/**/*.mjs'] })))
+    const entry = await import(/* @vite-ignore */ `${pathToFileURL(path.join(out, 'main.mjs')).href}?run=${importCounter++}`)
+    expect(entry.default).toBe(2)
+  }, 60_000)
+
   async function executeModule(outDir: string) {
     effectsHost.__vmPluginEffects = []
     const module = await import(/* @vite-ignore */ `${pathToFileURL(path.join(outDir, 'main.mjs')).href}?run=${importCounter++}`)

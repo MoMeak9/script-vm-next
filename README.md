@@ -231,11 +231,16 @@ pnpm typecheck
 pnpm test:unit
 pnpm test:package
 pnpm test:plugins
+pnpm test:test262
+pnpm test:test262:modules
 pnpm exec playwright install chromium
 pnpm test:e2e
+pnpm test:acceptance
 ```
 
-`pnpm test` builds and runs the compiler suite. Use `pnpm test:unit` after an existing build to avoid rebuilding it. `pnpm test:e2e` builds the playground, starts its preview server, and tests it in Chromium. Linux hosts may need `pnpm exec playwright install --with-deps chromium` to install browser system libraries.
+`pnpm test` builds and runs the compiler suite. Use `pnpm test:unit` after an existing build to avoid rebuilding it. `pnpm test:test262` runs the pinned script and asynchronous Test262 entries in both runtime modes; `pnpm test:test262:modules` runs the module gate across native, bundled, mixed and per-module graphs. `pnpm test:e2e` builds the playground, starts its preview server, and tests it in Chromium. Linux hosts may need `pnpm exec playwright install --with-deps chromium` to install browser system libraries.
+
+`pnpm test:acceptance` packs the current build, installs it in a clean consumer, and runs the [representative application](examples/acceptance-app/README.md) through the source, file and module APIs, the CLI, all five host bundlers (entry and per-module modes) and Chromium. It compares every result with native execution, measures compile time, cold start, hot execution, peak RSS and compressed size, and fails when a regression budget is exceeded. Add `-- --browsers=chromium,firefox,webkit --require-gates` for the full matrix after installing those engines; see [production acceptance](docs/acceptance.md).
 
 To develop the playground:
 
@@ -250,7 +255,7 @@ pnpm demo:build
 pnpm demo:preview
 ```
 
-The [CI workflow](.github/workflows/ci.yml) tests the compiler on Node.js 20, 22, and 24. Node.js 24 additionally runs lint, type checks, independent package consumers, and browser checks. Pages and npm release workflows require these same gates and deploy the artifacts produced by that validation run. See the [release guide](docs/releasing.md) for the remaining maintainer configuration and release process.
+The [CI workflow](.github/workflows/ci.yml) tests the compiler on Node.js 20, 22, and 24. Node.js 24 additionally runs lint, type checks, independent package consumers, all five host bundlers, the pinned Test262 script/async and module gates, and the browser and production acceptance checks. Pages and npm release workflows require these same gates and deploy the artifacts produced by that validation run. See the [release guide](docs/releasing.md) for the remaining maintainer configuration and release process.
 
 ## Integrations and external feedback
 
@@ -262,7 +267,7 @@ Apache-2.0 licensing is in place. The next milestones are a verified Beta public
 
 Source → optional Node module bundling → Babel parsing and normalization → register-based IR → bytecode and runtime requirements → compile-time runtime assembly → output wrapping.
 
-Start with the [documentation index](docs/README.md), which labels each document's language. The [architecture guide](docs/01-architecture-overview.md) and [tutorials](docs/00-tutorial-guide.md) are currently in Simplified Chinese; the [compatibility matrix](docs/compatibility.md) is in English. A [pinned Test262 baseline](docs/test262.md) runs the ES2015 script subset of the language suite, 10,854 test files (20,463 execution variants), on Node.js 20, 22, and 24. Further compatibility work should cover later editions, add native-versus-VM regressions, and validate real application inputs. A stable release requires evidence for its declared language scope; packaging and a playground alone do not establish language conformance.
+Start with the [documentation index](docs/README.md), which labels each document's language. The [architecture guide](docs/01-architecture-overview.md) and [tutorials](docs/00-tutorial-guide.md) are currently in Simplified Chinese; the [compatibility matrix](docs/compatibility.md) is in English. A [pinned Test262 baseline](docs/test262.md) runs 10,854 ES2015 script cases, 4,254 asynchronous ES2016+ script cases and 289 ES2015 module cases (28,839 script/async variants per runtime) on Node.js 20, 22, and 24. [Production acceptance](docs/acceptance.md) checks the packed release against a representative application, five host bundlers and a browser matrix with recorded performance budgets. A stable release requires evidence for its declared language scope; packaging and a playground alone do not establish language conformance.
 
 ## License
 

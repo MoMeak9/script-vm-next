@@ -19,6 +19,7 @@
     "lint": "eslint src demo/src scripts *.config.*",
     "test:package": "node scripts/test-package.mjs",
     "test:plugins": "node scripts/test-plugins.mjs",
+    "test:acceptance": "node scripts/acceptance.mjs",
     "demo:dev": "vite --config vite.config.mts --host 0.0.0.0",
     "demo:build": "vite build --config vite.config.mts",
     "demo:preview": "vite preview --config vite.config.mts --host 127.0.0.1 --port 4173 --strictPort",
