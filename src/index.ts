@@ -11,6 +11,7 @@ export type { CompileOptions }
 export type {
   CompileSourceOptions, SourceCompileOptions, CompileErrorCode, CompileErrorDetails, CompileStage,
   CompiledOutput, ProgramArtifact, FunctionMeta, ModuleFormat, RuntimeMode, RuntimeRequirements,
+  AiNoticeOption, AiNoticeOptions,
 } from './core'
 
 export function transform(inputPath: string, options?: CompileOptions): string {

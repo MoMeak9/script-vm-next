@@ -16,7 +16,24 @@ export interface RuntimeRequirements {
   needsDynamicImport: boolean
 }
 
-export interface CompileOptions {
+export interface AiNoticeOptions {
+  /** Rights holder, rendered on one line (up to 160 UTF-16 code units). */
+  publisher?: string
+  /** Replace the default declaration body (up to 4096 UTF-16 code units). */
+  text?: string
+}
+
+export type AiNoticeOption = boolean | AiNoticeOptions
+
+export interface OutputOptions {
+  /** Omit compiler-only metadata and initialized local slot names from the JS.
+   * Incompatible with debug and sourcemap. The returned artifact stays intact. */
+  stripMetadata?: boolean
+  /** Prepend an optional publisher declaration to the final JS. */
+  aiNotice?: AiNoticeOption
+}
+
+export interface CompileOptions extends OutputOptions {
   format?: ModuleFormat | 'auto'
   /** Assemble only required runtime capabilities by default. */
   runtime?: RuntimeMode

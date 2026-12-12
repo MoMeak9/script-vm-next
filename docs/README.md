@@ -36,6 +36,8 @@ The playground is deployed through GitHub Actions to GitHub Pages. The project u
   `relations: supports: reference.compatibility;`
 - [Runtime assembly / 运行时按需组装](runtime-assembly.md) — English — Compile-time interpreter selection, modes and limits / 编译期解释器裁剪、模式与边界\
   `authority-id: reference.runtime-assembly`
+- [Release metadata and AI usage declarations / 发布元数据和 AI 使用声明](ai-usage-notice.md) — English — Metadata, source maps, licenses and file measurements / 元数据裁减、源码映射、许可证与发布文件实测\
+  `authority-id: reference.ai-usage-notice`
 - [Test262 baseline / Test262 基线](test262.md) — English — Pinned upstream tests, runner, scope and known exclusions / 固定上游版本、执行器、范围与已知排除项\
   `authority-id: testing.test262`
 - [Browser playground / 浏览器演示页](playground.md) — English — Usage, execution isolation, Pages deployment / 使用、执行隔离、Pages 部署\

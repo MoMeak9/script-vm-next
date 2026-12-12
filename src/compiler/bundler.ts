@@ -16,6 +16,7 @@ import traverse from '@babel/traverse'
 import type { NodePath } from '@babel/traverse'
 import * as types from '@babel/types'
 import generator from '@babel/generator'
+import { collectLicenses } from './ai-notice'
 import type { ProgramArtifact } from './types'
 import { resolutionManifests, resolveStaticImports, type ResolvedImport } from './module-resolution'
 import { MappedConcat, type MappedCode } from './sourcemap'
@@ -46,6 +47,7 @@ interface ModuleInfo {
   source: string
   deps: string[] // ids of modules this module imports
   imports?: Map<string, ResolvedImport>
+  licenses: string[]
 }
 
 // ────────────────────────────────────────────────
@@ -120,7 +122,7 @@ function collectModules(
       if (resolved.external?.startsWith('file:')) recordInput(inputs, fileURLToPath(resolved.external))
     }
     const deps: string[] = []
-    modules.set(id, { id, absPath: realPath, source, deps, imports })
+    modules.set(id, { id, absPath: realPath, source, deps, imports, licenses: collectLicenses(ast) })
     for (const resolved of imports.values()) {
       if (!resolved.filename) continue
       deps.push(path.relative(entryDir, resolved.filename))
@@ -680,7 +682,7 @@ function collectCJSModules(
       },
     })
 
-    modules.set(id, { id, absPath: realPath, source, deps })
+    modules.set(id, { id, absPath: realPath, source, deps, licenses: collectLicenses(ast) })
   }
 
   visit(entryPath)
@@ -924,6 +926,8 @@ export interface BundleResult {
   exportsIdentifier?: string
   /** Absolute paths of every file and package manifest the bundle read. */
   inputs: string[]
+  /** Tagged license comments from the inlined modules. */
+  licenses: string[]
   /** Map from `code` back to the module files, when requested. */
   map?: ReturnType<MappedConcat['toMap']>
 }
@@ -993,6 +997,7 @@ export function bundle(entryPath: string, options: BundleOptions = {}): BundleRe
   const body = (piece: MappedCode) => { out.addMapped(piece); out.add('\n') }
   const result = (entryExports: string[]): BundleResult => ({
     code: out.toString(), entryExports, ...notifyMetadata(),
+    licenses: sortedIds.flatMap(id => modules.get(id)!.licenses),
     ...(options.sourceMap ? { map: out.toMap() } : {}),
   })
 
@@ -1100,7 +1105,8 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
       if (!imports.has(specifier)) imports.set(specifier, { external: specifier })
     }
   }
-  const modules = new Map<string, ModuleInfo>([[entryId, { id: entryId, absPath: absEntry, source, deps: [], imports }]])
+  const licenses = collectLicenses(ast)
+  const modules = new Map<string, ModuleInfo>([[entryId, { id: entryId, absPath: absEntry, source, deps: [], imports, licenses }]])
 
   // Host-facing facts the wrapper must restate as static syntax.
   const dynamicImports: string[] = []
@@ -1193,6 +1199,7 @@ export function bundleModuleSource(source: string, filename: string, sourceMap =
   return {
     code: out.toString(),
     ...(sourceMap ? { map: out.toMap() } : {}),
+    licenses,
     entryExports: [...exports.keys()],
     notifyIdentifier,
     exportsIdentifier,

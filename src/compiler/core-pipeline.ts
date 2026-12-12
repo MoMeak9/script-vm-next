@@ -4,12 +4,13 @@ import { emitBytecode } from './emit'
 import { findDirectEval, normalizeAst, parseSource } from './frontend'
 import { lowerToIR } from './lowering'
 import { packArtifact } from './pack'
+import { buildAiNotice, buildLicenseFooter, collectLicenses } from './ai-notice'
 import { buildProgramSourceMap, type EncodedSourceMap } from './sourcemap'
 import type { SourceMapInput } from '@jridgewell/trace-mapping'
 import { allocateRegisters } from './regalloc'
-import type { CompiledOutput, ModuleFormat, ProgramArtifact, RuntimeMode } from './types'
+import type { CompiledOutput, ModuleFormat, OutputOptions, ProgramArtifact, RuntimeMode } from './types'
 
-export interface ProgramCompileOptions {
+export interface ProgramCompileOptions extends OutputOptions {
   filename?: string
   format: ModuleFormat
   debug?: boolean
@@ -23,6 +24,8 @@ export interface ProgramCompileOptions {
   moduleInstance?: ProgramArtifact['moduleInstance']
   sharedRuntime?: ProgramArtifact['sharedRuntime']
   hostModule?: ProgramArtifact['hostModule']
+  /** Tagged notices from the original modules, before bundling. */
+  licenses?: string[]
   /** Produce a source map v3 for the packed program. */
   sourceMap?: {
     /** Generated file name recorded in the map. */
@@ -59,12 +62,49 @@ function rejectDirectEval(file: t.File, filename?: string): void {
   )
 }
 
+function validateOutputOptions(options: ProgramCompileOptions): void {
+  const { filename } = options
+  if (options.stripMetadata !== undefined && typeof options.stripMetadata !== 'boolean') {
+    throw new CompileError('stripMetadata must be a boolean.', { code: 'INVALID_OPTION', stage: 'input', filename })
+  }
+  if (options.stripMetadata) {
+    if (options.debug || options.sourceMap) {
+      throw new CompileError('stripMetadata is incompatible with debug and sourcemap.', {
+        code: 'INVALID_OPTION', stage: 'input', filename,
+      })
+    }
+    // A native file URL is executable import syntax. Rewriting it silently
+    // could change module identity or break resolution in the release directory.
+    const imports = [
+      ...(options.hostImports ?? []).map(item => item.source),
+      ...(options.hostExports ?? []).map(item => item.source),
+      ...(options.hostStarExports ?? []),
+      ...(options.hostModule?.dynamicImports ?? []),
+      options.sharedRuntime?.specifier ?? '',
+    ]
+    if (imports.some(source => /^(?:file:|[/\\]|[a-z]:[/\\])/i.test(source))) {
+      throw new CompileError('stripMetadata cannot publish absolute module paths. Use portable specifiers with external and preserveExternals.', {
+        code: 'INVALID_OPTION', stage: 'input', filename,
+      })
+    }
+  }
+}
+
 /** Shared, filesystem-free compiler pipeline used after module resolution. */
 export function compileProgram(source: string | t.File, options: ProgramCompileOptions): CompiledOutput {
   const { filename, format } = options
+  validateOutputOptions(options)
   const parsed = typeof source === 'string'
     ? compileStep('parse', filename, () => parseSource(source, format === 'esm' ? 'module' : 'script'))
     : source
+  const licenses = options.stripMetadata || options.aiNotice ? options.licenses ?? collectLicenses(parsed) : []
+  const header = buildAiNotice(options.aiNotice, filename)
+  const footer = buildLicenseFooter(licenses)
+  if (options.stripMetadata && /source(?:Mapping)?URL\s*=/.test(header + footer)) {
+    throw new CompileError('stripMetadata cannot include source URLs in notices.', {
+      code: 'INVALID_INPUT', stage: 'validate', filename,
+    })
+  }
   rejectDirectEval(parsed, filename)
   const file = compileStep('normalize', filename, () => normalizeAst(parsed))
   // Only script output shares the host's global object; modules stay isolated.
@@ -80,7 +120,9 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
   if (options.moduleInstance) artifact.moduleInstance = options.moduleInstance
   if (options.sharedRuntime) artifact.sharedRuntime = options.sharedRuntime
   if (options.hostModule) artifact.hostModule = options.hostModule
-  const code = compileStep('pack', filename, () => packArtifact(artifact, options.runtime))
+  // Include all header lines before locating bytecode positions for source maps.
+  const packed = compileStep('pack', filename, () => packArtifact(artifact, options.runtime, options.stripMetadata))
+  const code = header + packed + footer
   const output: CompiledOutput = { code, artifact }
   if (options.sourceMap) {
     output.map = compileStep('pack', filename, () => buildProgramSourceMap(code, artifact, {
