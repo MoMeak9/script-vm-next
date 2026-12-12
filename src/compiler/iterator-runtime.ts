@@ -51,6 +51,54 @@ export const iteratorRuntimeSource = `
       if (!abrupt) throw error;
     }
   }
+  function asyncIteratorStart(value) {
+    if (value == null) throw new iteratorIntrinsicTypeError('Value is not iterable');
+    var method = value[intrinsicAsyncIteratorSymbol];
+    if (method == null) {
+      var record = iteratorStart(value);
+      return { iterator: record.iterator, next: record.next, sync: true, done: true, closeResult: undefined };
+    }
+    var iterator = iteratorIntrinsicApply(method, value, []);
+    if (!iteratorIsObject(iterator)) throw new iteratorIntrinsicTypeError('Iterator is not an object');
+    return { iterator: iterator, next: iterator.next, sync: false, done: true, closeResult: undefined };
+  }
+  // Only AsyncFromSyncIterator awaits the result's value. The native async
+  // protocol awaits the result object itself, leaving its value untouched.
+  async function asyncFromSync(record, closing) {
+    var method = closing ? record.iterator.return : record.next;
+    if (closing && method == null) return { value: undefined, done: true };
+    var result = iteratorIntrinsicApply(method, record.iterator, []);
+    if (!iteratorIsObject(result)) throw new iteratorIntrinsicTypeError('Iterator result is not an object');
+    var done = !!result.done;
+    return { value: await result.value, done: done };
+  }
+  function asyncIteratorNext(record) {
+    // IteratorClose only applies after a successful next/done/value sequence.
+    record.done = true;
+    return record.sync ? asyncFromSync(record, false) : iteratorIntrinsicApply(record.next, record.iterator, []);
+  }
+  function asyncIteratorStep(record, result) {
+    if (!iteratorIsObject(result)) throw new iteratorIntrinsicTypeError('Iterator result is not an object');
+    if (result.done) return undefined;
+    var value = result.value;
+    record.done = false;
+    return value;
+  }
+  function asyncIteratorClose(record) {
+    if (record.done) return false;
+    record.done = true;
+    if (record.sync) {
+      record.closeResult = asyncFromSync(record, true);
+    } else {
+      var method = record.iterator.return;
+      if (method == null) return false;
+      record.closeResult = iteratorIntrinsicApply(method, record.iterator, []);
+    }
+    return true;
+  }
+  function asyncIteratorClosed(result) {
+    if (!iteratorIsObject(result)) throw new iteratorIntrinsicTypeError('Iterator return result is not an object');
+  }
   function requireObject(value) {
     if (value == null) throw new iteratorIntrinsicTypeError('Cannot destructure null or undefined');
     return value;

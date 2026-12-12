@@ -104,7 +104,9 @@ const { code } = compileModule(
 
 `compileModule(source, options?)` 把以字符串给出的单个 ES 模块虚拟化，返回 ESM 格式的 `{ code, artifact }`。它不读文件、不运行解析器，也不执行输入；`filename` 只用于诊断，可以不存在。所有依赖都保留为原生 import，原始 specifier（含相对路径、alias 和 query）和源码顺序不变，包括副作用导入，由构建工具的解析器链接（`externalizeAll`，也是唯一模式）。`export * from` 和对导入绑定的再导出由宿主原生链接。本地导出是 VM 模块的实时绑定；缺失的命名导入仍是原生链接期 `SyntaxError`。
 
-原生模块与虚拟化模块形成循环时，结果遵循原生 ESM 的实例化语义：导出的函数声明可以在模块求值前调用（首次调用时实例化 VM 模块），`export var` 读到 `undefined`，其他导出在未初始化时抛出 `ReferenceError`。在首次调用前取得的导出函数是转发包装，而不是 VM 函数本身。VM 模块体仍在求值期间，原生模块回调读取它的 `let`、`const`、`class` 和 `var` 导出会得到 `undefined`，直到模块体执行完毕。选项为 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap`、`stripMetadata`、`aiNotice` 和 `externalizeAll: true`。`import.meta` 就是宿主模块自身的对象（因此 `import.meta.url`、`import.meta.resolve` 和构建工具的 `import.meta.hot` 均可用）；字面量 `import('./x.js')` 会发出为原生 `import()` 表达式，打包器可以分析并拆分 chunk；每个模块各自持有动态导入钩子。不支持 import attributes 和顶层 `await`。
+原生模块与虚拟化模块形成循环时，回调能在每个导出完成初始化后立即读取其值。提前读取 `let`、`const` 或 `class` 会抛出 `ReferenceError`，`var` 的初始值为 `undefined`。普通函数声明可以在模块求值前取得或调用，初始化前后保持同一函数身份。提前读取函数元数据和异步函数、生成器的边界见[兼容性矩阵](docs/compatibility.md)。
+
+选项包括 `filename`、`runtime: 'auto' | 'full'`、`debug`、`sourcemap`、`stripMetadata`、`aiNotice` 和 `externalizeAll: true`。宿主提供 `import.meta`，包括 `url`、`resolve` 和热更新钩子。字面量动态导入保留为打包器可分析的原生语法，各模块独立向宿主加载器转发动态导入参数。暂不支持静态导入属性和顶层 `await`。
 
 默认情况下每个产物各自内嵌一份解释器。同一构建中的模块也可以共享一份解释器：
 

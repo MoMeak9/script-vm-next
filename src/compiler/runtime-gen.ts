@@ -22,7 +22,7 @@ let fullRuntimeSource: string | undefined
 
 function generateFullRuntimeSource(): string {
   return `
-function __scriptvmRun(metadata, globalObject) {
+function __scriptvmRun(metadata, globalObject, __vm_import) {
   var OPCODES = ${JSON.stringify(OPCODES)};
   var BINARY_OPS = ${JSON.stringify(BINARY_OPS)};
   var UNARY_OPS = ${JSON.stringify(UNARY_OPS)};
@@ -43,6 +43,7 @@ function __scriptvmRun(metadata, globalObject) {
   var intrinsicObjectSetPrototypeOf = Object.setPrototypeOf;
   var intrinsicWeakMap = WeakMap;
   var intrinsicWeakSet = WeakSet;
+  var intrinsicBigInt = globalObject.BigInt;
   var intrinsicTypeError = TypeError;
   var intrinsicReferenceError = ReferenceError;
   var intrinsicSyntaxError = SyntaxError;
@@ -135,6 +136,16 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
   ${withRuntimeSource}
   ${objectRuntimeSource}
   function toTemplateString(value) { return \`\${value}\`; }
+  // Let the native loader perform ToString after evaluating the options.
+  // Delayed conversion also preserves a rejected promise on coercion errors.
+  function relativeSpecifier(value, base) {
+    return { __proto__: null, toString: function() {
+      var s = toTemplateString(value)
+      if (s[0] === '.' && (s.length === 1 || s[1] === '/' || s[1] === '.' && (s.length === 2 || s[2] === '/'))) return base + s
+      if (s[0] === '/' || /^[a-z][a-z0-9+.\\-]*:/i.test(s)) return s
+      throw new intrinsicTypeError('Cannot resolve a computed package import from an inlined module. Use a literal specifier or compileModule.')
+    } }
+  }
   function readGlobal(name) {
     // Ordinary globals (including script var bindings) skip the intrinsic
     // switch, and the existence check only matters when the read is undefined.
@@ -144,9 +155,15 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       return value;
     }
     switch (name) {
+      case '@script-vm/intrinsic/DynamicImport': return __vm_import;
+      case '@script-vm/intrinsic/ImportWithOptions': return __vm_import;
+      case '@script-vm/intrinsic/RelativeSpecifier': return relativeSpecifier;
       case '@script-vm/intrinsic/Object': return compilerObject;
       case '@script-vm/intrinsic/WeakMap': return intrinsicWeakMap;
       case '@script-vm/intrinsic/WeakSet': return intrinsicWeakSet;
+      case '@script-vm/intrinsic/BigInt':
+        if (typeof intrinsicBigInt !== 'function') throw new intrinsicTypeError('BigInt literals require host BigInt support');
+        return intrinsicBigInt;
       case '@script-vm/intrinsic/TypeError': return intrinsicTypeError;
       case '@script-vm/intrinsic/ReferenceError': return intrinsicReferenceError;
       case '@script-vm/intrinsic/Reflect': return compilerReflect;
@@ -156,11 +173,17 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       case '@script-vm/intrinsic/IteratorStep': return iteratorStep;
       case '@script-vm/intrinsic/IteratorRest': return iteratorRest;
       case '@script-vm/intrinsic/IteratorClose': return iteratorClose;
+      case '@script-vm/intrinsic/AsyncIteratorStart': return asyncIteratorStart;
+      case '@script-vm/intrinsic/AsyncIteratorNext': return asyncIteratorNext;
+      case '@script-vm/intrinsic/AsyncIteratorStep': return asyncIteratorStep;
+      case '@script-vm/intrinsic/AsyncIteratorClose': return asyncIteratorClose;
+      case '@script-vm/intrinsic/AsyncIteratorClosed': return asyncIteratorClosed;
       case '@script-vm/intrinsic/RequireObject': return requireObject;
       case '@script-vm/intrinsic/ObjectRest': return objectRest;
       case '@script-vm/intrinsic/PropertyKey': return propertyKey;
       case '@script-vm/intrinsic/FunctionName': return classFunctionName;
-      case '@script-vm/intrinsic/EnumerateKeys': return enumerateKeys;
+      case '@script-vm/intrinsic/CreatePrivateElement': return createPrivateElement;
+      case '@script-vm/intrinsic/EnumerateKeys': return function(value) { return syncFrame(enumerateKeys(value)); };
       case '@script-vm/intrinsic/FlattenArrays': return flattenArrays;
       case '@script-vm/intrinsic/Apply': return iteratorIntrinsicApply;
       case '@script-vm/intrinsic/Construct': return iteratorIntrinsicConstruct;
@@ -300,7 +323,9 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     var writer = hostLexicalWriters[name];
     if (writer === undefined) {
       var declared = hostEvaluate('(function () { try { ' + name + '; return true; } catch (error) { return false; } })');
-      var setter = hostEvaluate('(function (value) { ' + name + ' = value; })');
+      // A named parameter could shadow the destination, e.g. a global let
+      // named "value". "arguments" is already excluded above.
+      var setter = hostEvaluate('(function () { ' + name + ' = arguments[0]; })');
       writer = hostLexicalWriters[name] = declared === null || setter === null ? null : { declared: declared.value, set: setter.value };
     }
     return writer;
@@ -404,20 +429,47 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     return record
   }
 
-  function generatorDriver(iterator) {
-    // Native yield* forwards public next/throw/return here. Feed each resume as
-    // data into the VM so interpreted finally can replace *any* completion,
-    // including return with a break/continue, before the native wrapper exits.
+  // Private execution frames must not consult GeneratorPrototype after user
+  // code starts. Public generators and user-supplied yield* sources continue
+  // to use their actual (possibly modified) prototypes.
+  function captureGeneratorMethods(prototype, symbol) {
+    return {
+      next: prototype.next,
+      throw: prototype.throw,
+      return: prototype.return,
+      [symbol]: function() { return this; }
+    };
+  }
+  var syncFrameMethods = captureGeneratorMethods((function*() {}).prototype, intrinsicIteratorSymbol);
+  var asyncFrameMethods = captureGeneratorMethods((async function*() {}).prototype, intrinsicAsyncIteratorSymbol);
+  function syncFrame(iterator) {
+    return intrinsicObjectSetPrototypeOf(iterator, syncFrameMethods);
+  }
+  function asyncFrame(iterator) {
+    return intrinsicObjectSetPrototypeOf(iterator, asyncFrameMethods);
+  }
+
+  // A single sync iterator result travels through the private execution
+  // frames as data. Only the public generator's yield* may inspect its done
+  // property, or forward the original object with value still untouched.
+  function generatorResult(result) {
     var started = false;
     return {
+      resume: null,
       next: function(value) {
-        if (!started) { started = true; return iterator.next(); }
-        return iterator.next(completion(NORMAL, value));
+        if (!started) { started = true; return result; }
+        this.resume = completion(NORMAL, value);
+        return { done: true, value: undefined };
       },
-      throw: function(value) { return iterator.next(completion(THROW, value)); },
-      return: function(value) { return iterator.next(completion(RETURN, value)); },
-      [intrinsicIteratorSymbol]: function() { return this; },
-      [intrinsicAsyncIteratorSymbol]: function() { return this; }
+      throw: function(value) {
+        this.resume = completion(THROW, value);
+        return { done: true, value: undefined };
+      },
+      return: function(value) {
+        this.resume = completion(RETURN, value);
+        return { done: true, value: undefined };
+      },
+      [intrinsicIteratorSymbol]: function() { return this; }
     };
   }
 
@@ -548,12 +600,62 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     var meta = metadata.functions[functionId]
     var closure
     if (meta.generator) {
-      var generator = meta.async ? async function*(frame, receiver, args) {
+      // Let exactly one native async generator own the request queue. Private
+      // frames pass suspension requests up synchronously, even through TRY.
+      var generator = meta.async ? async function* drive(frame, receiver, args, iterator, step) {
         'use strict';
-        return yield* generatorDriver(executeAsyncGenerator(functionId, parentEnv, receiver, args, undefined, frame))
+        if (!iterator) {
+          iterator = syncFrame(executeAsyncGenerator(functionId, parentEnv, receiver, args, undefined, frame))
+          step = iterator.next()
+        }
+        while (!step.done) {
+          var request = step.value
+          var resume = null
+          try {
+            var value
+            if (request.type === RETURN) return request.value
+            if (request.type === 'await') value = await request.value
+            else if (request.type === 'delegate') value = yield* request.value
+            else value = yield request.value
+            resume = completion(NORMAL, value)
+          } catch (error) {
+            resume = completion(THROW, error)
+          } finally {
+            if (resume === null) {
+              // A successful return expression or external .return() bypasses
+              // the resume assignment. Keep its value on the native frame
+              // while the VM runs finally, unless cleanup replaces it.
+              var pending = intrinsicObjectCreate(null)
+              var cleanup = iterator.next(completion(RETURN, pending))
+              var result = cleanup.done ? cleanup.value
+                : yield* asyncFrame(drive(null, null, null, iterator, cleanup))
+              if (result !== pending) return result
+            }
+          }
+          step = iterator.next(resume)
+        }
+        if (step.value !== undefined) return step.value
       } : function*(frame, receiver, args) {
         'use strict';
-        return yield* generatorDriver(executeGenerator(functionId, parentEnv, receiver, args, undefined, frame))
+        var iterator = syncFrame(executeGenerator(functionId, parentEnv, receiver, args, undefined, frame))
+        var resume
+        for (var step = iterator.next(); !step.done; step = iterator.next(resume)) {
+          var request = step.value
+          try {
+            var value = yield* request
+            resume = request.resume || completion('delegate-done', value)
+          } catch (error) {
+            resume = completion('delegate-error', error)
+          } finally {
+            // External return normally exits yield*. Resume the VM instead
+            // so a pending finally or the delegate can replace that return.
+            if (request.resume && request.resume.type === RETURN) {
+              resume = request.resume
+              continue
+            }
+          }
+        }
+        return step.value
       }
       // Parameter expressions run when the generator is called, before its first
       // next(). A concise method keeps this eager wrapper non-constructable.
@@ -570,9 +672,22 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       intrinsicObjectDefineProperty(closure, 'prototype', { value: generator.prototype, writable: true })
     } else if (meta.async) {
       var entry = function (receiver, values, target) {
-        return executeAsync(functionId, parentEnv, receiver, argumentValues(values, closure), target)
+        return syncFrame(executeAsync(functionId, parentEnv, receiver, argumentValues(values, closure), target))
       }
-      closure = async function () { 'use strict'; return await entry(this, arguments, new.target) }
+      // This is the only promise boundary. Running a bytecode range (including
+      // try/catch/finally) must not suspend unless it reaches an AWAIT.
+      closure = async function () {
+        'use strict';
+        var task = entry(this, arguments, new.target)
+        var step = task.next()
+        while (!step.done) {
+          var value
+          try { value = await step.value }
+          catch (error) { step = task.throw(error); continue }
+          step = task.next(value)
+        }
+        return step.value
+      }
     } else if (meta.method) {
       var entry = function (receiver, values) {
         return executeSync(functionId, parentEnv, receiver, argumentValues(values, closure), undefined)
@@ -583,6 +698,19 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
         return executeSync(functionId, parentEnv, receiver, argumentValues(values, closure), target)
       }
       closure = function () { 'use strict'; return entry(this, arguments, new.target) }
+      if (argumentsOwn(meta, 'derivedConstructor') && meta.derivedConstructor) {
+        // Ordinary [[Construct]] eagerly reads newTarget.prototype. Derived
+        // constructors defer that operation to the base reached by super(),
+        // and may throw or return an object without ever allocating this.
+        closure = new intrinsicProxy(closure, {
+          __proto__: null,
+          // The trap already receives a fresh argument array. Slicing it would
+          // consult user-defined Array species. Class arguments are unmapped.
+          construct: function(_, values, target) {
+            return executeSync(functionId, parentEnv, undefined, values, target)
+          }
+        })
+      }
     }
     intrinsicObjectDefineProperty(closure, 'name', {
       value: meta.name === null ? '' : meta.name,
@@ -852,12 +980,12 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     return result.value
   }
 
-  async function executeAsync(functionId, parentEnv, thisValue, args, newTarget) {
+  function* executeAsync(functionId, parentEnv, thisValue, args, newTarget) {
     var meta = metadata.functions[functionId]
     var env = createEnv(meta, parentEnv, thisValue, args)
     var regs = denseArray(meta.registerCount)
     var code = metadata.bytecode
-    async function run(start, end) {
+    function* run(start, end) {
       var pc = start
       while (pc < end) {
         var op = code[pc++]
@@ -1011,18 +1139,18 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               var tryEnd = catchStart !== after ? catchStart : (finallyStart !== after ? finallyStart : after)
               var catchEnd = finallyStart !== after ? finallyStart : after
               var savedEnv = env
-              var tryCompletion = await run(tryStart, tryEnd)
+              var tryCompletion = yield* syncFrame(run(tryStart, tryEnd))
               env = savedEnv
               if (tryCompletion.type === THROW && catchStart !== after) {
                 if (catchSlot >= 0) {
                   env = createScopeEnv(meta, env, env.thisValue, env.args, [catchSlot], null)
                   writeSlot(resolveEnv(env, 0), catchSlot, tryCompletion.value, true)
                 }
-                tryCompletion = await run(catchStart, catchEnd)
+                tryCompletion = yield* syncFrame(run(catchStart, catchEnd))
                 env = savedEnv
               }
               if (finallyStart !== after) {
-                var finallyCompletion = await run(finallyStart, after)
+                var finallyCompletion = yield* syncFrame(run(finallyStart, after))
                 if (finallyCompletion.type !== NORMAL) {
                   tryCompletion = finallyCompletion
                 }
@@ -1064,7 +1192,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               break
             }
             case OPCODES.AWAIT:
-              regs[code[pc++]] = await regs[code[pc++]]
+              regs[code[pc++]] = yield regs[code[pc++]]
               break
             case OPCODES.YIELD:
               throw new Error('yield opcode cannot execute in async function')
@@ -1103,7 +1231,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       return completion(NORMAL, undefined)
     }
 
-    var result = await run(meta.entry, meta.end)
+    var result = yield* syncFrame(run(meta.entry, meta.end))
     if (result.type === THROW) {
       throw result.value
     }
@@ -1270,18 +1398,18 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               var tryEnd = catchStart !== after ? catchStart : (finallyStart !== after ? finallyStart : after)
               var catchEnd = finallyStart !== after ? finallyStart : after
               var savedEnv = env
-              var tryCompletion = yield* run(tryStart, tryEnd)
+              var tryCompletion = yield* syncFrame(run(tryStart, tryEnd))
               env = savedEnv
               if (tryCompletion.type === THROW && catchStart !== after) {
                 if (catchSlot >= 0) {
                   env = createScopeEnv(meta, env, env.thisValue, env.args, [catchSlot], null)
                   writeSlot(resolveEnv(env, 0), catchSlot, tryCompletion.value, true)
                 }
-                tryCompletion = yield* run(catchStart, catchEnd)
+                tryCompletion = yield* syncFrame(run(catchStart, catchEnd))
                 env = savedEnv
               }
               if (finallyStart !== after) {
-                var finallyCompletion = yield* run(finallyStart, after)
+                var finallyCompletion = yield* syncFrame(run(finallyStart, after))
                 if (finallyCompletion.type !== NORMAL) tryCompletion = finallyCompletion
               }
               env = savedEnv
@@ -1327,15 +1455,19 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               var yieldSrc = code[pc++]
               var delegate = code[pc++]
               if (delegate) {
-                // yield* forwards an unfinished IteratorResult itself, without
-                // reading its value. Keep native forwarding while translating
-                // our private resume packets into iterator protocol operations.
                 var delegation = generatorDelegate(iteratorStart(regs[yieldSrc]))
-                var delegatedValue = yield* delegation.iterator
-                if (delegation.type === RETURN) return completion(RETURN, delegatedValue)
-                regs[yieldDst] = delegatedValue
+                var packet = undefined
+                while (true) {
+                  packet = yield generatorResult(delegation.iterator.next(packet))
+                  if (packet.type === 'delegate-error') throw packet.value
+                  if (packet.type === 'delegate-done') {
+                    if (delegation.type === RETURN) return completion(RETURN, packet.value)
+                    regs[yieldDst] = packet.value
+                    break
+                  }
+                }
               } else {
-                var resume = yield regs[yieldSrc]
+                var resume = yield generatorResult({ value: regs[yieldSrc], done: false })
                 if (resume.type !== NORMAL) return resume
                 regs[yieldDst] = resume.value
               }
@@ -1376,20 +1508,20 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       return completion(NORMAL, undefined)
     }
 
-    var result = yield* run(frame && meta.parameterEnd !== undefined ? meta.parameterEnd : meta.entry, meta.end)
+    var result = yield* syncFrame(run(frame && meta.parameterEnd !== undefined ? meta.parameterEnd : meta.entry, meta.end))
     if (result.type === THROW) {
       throw result.value
     }
     return result.value
   }
 
-  async function* executeAsyncGenerator(functionId, parentEnv, thisValue, args, newTarget, frame) {
+  function* executeAsyncGenerator(functionId, parentEnv, thisValue, args, newTarget, frame) {
     var meta = metadata.functions[functionId]
     var env = frame ? frame.env : createEnv(meta, parentEnv, thisValue, args)
     var regs = frame ? frame.regs : denseArray(meta.registerCount)
     var code = metadata.bytecode
 
-    async function* run(start, end) {
+    function* run(start, end) {
       var pc = start
       while (pc < end) {
         var op = code[pc++]
@@ -1543,18 +1675,18 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               var tryEnd = catchStart !== after ? catchStart : (finallyStart !== after ? finallyStart : after)
               var catchEnd = finallyStart !== after ? finallyStart : after
               var savedEnv = env
-              var tryCompletion = yield* run(tryStart, tryEnd)
+              var tryCompletion = yield* syncFrame(run(tryStart, tryEnd))
               env = savedEnv
               if (tryCompletion.type === THROW && catchStart !== after) {
                 if (catchSlot >= 0) {
                   env = createScopeEnv(meta, env, env.thisValue, env.args, [catchSlot], null)
                   writeSlot(resolveEnv(env, 0), catchSlot, tryCompletion.value, true)
                 }
-                tryCompletion = yield* run(catchStart, catchEnd)
+                tryCompletion = yield* syncFrame(run(catchStart, catchEnd))
                 env = savedEnv
               }
               if (finallyStart !== after) {
-                var finallyCompletion = yield* run(finallyStart, after)
+                var finallyCompletion = yield* syncFrame(run(finallyStart, after))
                 if (finallyCompletion.type !== NORMAL) tryCompletion = finallyCompletion
               }
               env = savedEnv
@@ -1593,34 +1725,32 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
               regs[newDst] = intrinsicReflectConstruct(ctor, newArgs)
               break
             }
-            case OPCODES.AWAIT:
-              regs[code[pc++]] = await regs[code[pc++]]
+            case OPCODES.AWAIT: {
+              var awaitDst = code[pc++]
+              var awaited = yield completion('await', regs[code[pc++]])
+              if (awaited.type !== NORMAL) return awaited
+              regs[awaitDst] = awaited.value
               break
+            }
             case OPCODES.YIELD: {
               var yieldDst = code[pc++]
               var yieldSrc = code[pc++]
               var delegate = code[pc++]
-              if (delegate) {
-                // The native async shell supplies async-from-sync fallback and
-                // awaits iterator protocol results without executing user code.
-                var delegatedSource = regs[yieldSrc]
-                var delegatedIterator = (async function*() { return yield* delegatedSource })()
-                var delegation = generatorDelegate({ iterator: delegatedIterator, next: delegatedIterator.next, done: false })
-                var delegatedValue = yield* delegation.iterator
-                if (delegation.type === RETURN) return completion(RETURN, delegatedValue)
-                regs[yieldDst] = delegatedValue
-              } else {
-                var resume = yield regs[yieldSrc]
-                if (resume.type !== NORMAL) return resume
-                regs[yieldDst] = resume.value
-              }
+              var resume = yield completion(delegate ? 'delegate' : 'yield', regs[yieldSrc])
+              if (resume.type !== NORMAL) return resume
+              regs[yieldDst] = resume.value
               break
             }
             case OPCODES.MAKE_FUNCTION:
               regs[code[pc++]] = createClosure(code[pc++], env)
               break
-            case OPCODES.RETURN:
-              return completion(RETURN, regs[code[pc++]])
+            case OPCODES.RETURN: {
+              // Only an explicit return expression awaits its value. The
+              // compiler ends each function with an implicit undefined return.
+              var returned = regs[code[pc++]]
+              if (pc === meta.end && returned === undefined) return completion(RETURN, undefined)
+              return yield completion(RETURN, returned)
+            }
             case OPCODES.THROW:
               return completion(THROW, regs[code[pc++]])
             case OPCODES.ARRAY_NEW:
@@ -1651,7 +1781,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       return completion(NORMAL, undefined)
     }
 
-    var result = yield* run(frame && meta.parameterEnd !== undefined ? meta.parameterEnd : meta.entry, meta.end)
+    var result = yield* syncFrame(run(frame && meta.parameterEnd !== undefined ? meta.parameterEnd : meta.entry, meta.end))
     if (result.type === THROW) {
       throw result.value
     }

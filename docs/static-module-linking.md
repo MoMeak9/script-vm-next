@@ -63,10 +63,28 @@ the host watcher. The resolver runs in a subprocess, so paths whose absence
 affected resolution (such as a nearer `node_modules` package created later) are
 not observed or listed.
 
+## Dynamic imports
+
+The file API keeps literal `import()` requests visible to host bundlers. It
+rebases relative requests from each original importer to the output directory.
+When compiling in memory the reference directory is the entry directory.
+Keep the same relative layout when moving the output and its lazy dependencies.
+The VM passes the options argument to the native loader, including JSON import
+attributes on hosts that support them. Computed relative paths undergo string
+coercion in the loader, after evaluation of the options expression.
+
+For an importer moved to another directory, literal package names are resolved
+in the original package scope without evaluating them. Unresolvable requests
+produce a build diagnostic. Computed bare package names in a moved module
+reject at run time to avoid selecting another copy of the package. Use a
+literal, an explicit URL such as `node:fs`, or the per-module mode when the
+host must resolve package names dynamically. As with static imports, explicitly
+preserved external specifiers retain their host resolution contract.
+
 ## Explicit boundaries
 
-- Dynamic `import()` and a multiple-file browser Demo are not changed here.
-- JSON, native addons, WebAssembly, import attributes, non-file URL loaders, and
+- The standalone browser source API does not provide a module loader.
+- Static imports of JSON, native addons, WebAssembly, import attributes, non-file URL loaders, and
   query/fragment module identities receive compilation diagnostics rather than
   being parsed as ordinary JavaScript or merged into another module identity.
 - `export *` requires analyzable inlined ESM source. Star exports from CommonJS,

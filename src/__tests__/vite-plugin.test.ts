@@ -269,6 +269,21 @@ describe('Vite plugin, entry mode', () => {
 })
 
 describe('Vite plugin, per-module mode', () => {
+  it('resolves an inlined loader against its own directory and splits its literal import', async () => {
+    const source = temporaryDirectory('script-vm-vite-dynamic-')
+    const out = temporaryDirectory('script-vm-vite-dynamic-out-')
+    mkdirSync(path.join(source, 'lib'))
+    writeFileSync(path.join(source, 'entry.mjs'), "export { load } from './lib/load.mjs'")
+    writeFileSync(path.join(source, 'lib/load.mjs'), "export function load() { return import('./data.mjs') }")
+    writeFileSync(path.join(source, 'lib/data.mjs'), 'export const value = 42')
+    writeFileSync(path.join(source, 'data.mjs'), 'export const value = 9')
+    await build(viteConfig(source, out, true))
+    const url = pathToFileURL(path.join(out, 'entry.mjs')).href
+    const entry = await import(/* @vite-ignore */ url)
+    expect((await entry.load()).value).toBe(42)
+    expect(readdirSync(out).length).toBeGreaterThan(1)
+  }, 60_000)
+
   function writePerModuleFixture(): string {
     const source = temporaryDirectory('script-vm-vite-module-')
     const files: Record<string, string> = {
@@ -302,6 +317,46 @@ describe('Vite plugin, per-module mode', () => {
       lib: { entry: path.join(source, 'src/main.mjs'), formats: ['es' as const], fileName: () => 'main.mjs' },
     },
   })
+
+  it('publishes initialized exports during reentrant calls in a mixed cycle', async () => {
+    const source = temporaryDirectory('script-vm-vite-cycle-')
+    mkdirSync(path.join(source, 'src'))
+    // The host bundler flattens the native observer into the entry and rewrites
+    // top-level `let` exports as `var`, so cross-module TDZ is not observable
+    // here (native ESM still is: see module-evaluation.test.ts). Assert what the
+    // bundler and native ESM agree on: an exported `var` reads as undefined and
+    // an ordinary function is callable before evaluation, while a `let` export
+    // becomes visible to the reentrant native callback as it initializes.
+    writeFileSync(path.join(source, 'src/main.mjs'), `
+      import { early, late } from './observer.mjs'
+      export const before = early()
+      export function value() { return x }
+      export var v = globalThis.__vmCycleSeed
+      export let x = globalThis.__vmCycleSeed
+      export const after = late()
+    `)
+    writeFileSync(path.join(source, 'src/observer.mjs'), `
+      import { v, x, value } from './main.mjs'
+      export function early() { try { return [v, typeof value] } catch (error) { return error.name } }
+      export function late() { try { return [v, x, value()] } catch (error) { return error.name } }
+    `)
+    const host = globalThis as { __vmCycleSeed?: number }
+    const observe = async (plugin: unknown) => {
+      const out = temporaryDirectory('script-vm-vite-cycle-out-')
+      await build(moduleConfig(source, out, plugin))
+      const url = pathToFileURL(path.join(out, 'main.mjs')).href
+      host.__vmCycleSeed = 42
+      try {
+        const entry = await import(/* @vite-ignore */ url)
+        return [entry.before, entry.after]
+      } finally {
+        delete host.__vmCycleSeed
+      }
+    }
+    const native = await observe(null)
+    expect(native).toEqual([[undefined, 'function'], [42, 42, 42]])
+    expect(await observe(scriptVmNext({ mode: 'per-module', entries: 'src/main.mjs' }))).toEqual(native)
+  }, 60_000)
 
   async function executeModule(outDir: string) {
     effectsHost.__vmPluginEffects = []

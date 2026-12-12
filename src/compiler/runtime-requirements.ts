@@ -80,6 +80,12 @@ function validateFunction(fn: FunctionMeta, index: number, codeLength: number): 
   for (const field of ['async', 'generator', 'strict', 'method', 'module', 'simpleParameters'] as const) {
     if (typeof fn[field] !== 'boolean') invalid(`function ${index} ${field} must be boolean`)
   }
+  if (fn.derivedConstructor !== undefined && typeof fn.derivedConstructor !== 'boolean') {
+    invalid(`function ${index} derivedConstructor must be boolean`)
+  }
+  if (fn.derivedConstructor && (fn.async || fn.generator || fn.method || !fn.strict)) {
+    invalid(`function ${index} derived constructor must be a strict synchronous constructor`)
+  }
   if (!Array.isArray(fn.slotNames) || fn.slotNames.length !== fn.slotCount || fn.slotNames.some(name => typeof name !== 'string')) {
     invalid(`function ${index} slotNames must match slotCount`)
   }
@@ -164,7 +170,8 @@ export function analyzeRuntimeRequirements(artifact: ProgramArtifact): RuntimeRe
             if (kind === 'name' && (opcode === 'LOAD_GLOBAL' || opcode === 'TYPEOF_GLOBAL')) {
               const name = constantPool[value] as string
               if (name.startsWith('@script-vm/intrinsic/')) intrinsics.add(name)
-              if (name === '__vm_import') needsDynamicImport = true
+              if (name === '__vm_import' || name === '@script-vm/intrinsic/DynamicImport'
+                || name === '@script-vm/intrinsic/ImportWithOptions') needsDynamicImport = true
             }
             break
           case 'flag':

@@ -23,17 +23,8 @@ process.stdout.write(JSON.stringify(specifiers.map(specifier => {
 })));
 `
 
-export function resolveStaticImports(
-  specifiers: string[], importer: string, externals: Set<string>,
-  /** Keep explicit externals as written, for a host bundler to resolve. */
-  preserveExternals = false,
-): Map<string, ResolvedImport> {
-  const resolved = new Map<string, ResolvedImport>()
-  if (preserveExternals) {
-    for (const specifier of specifiers) if (externals.has(specifier)) resolved.set(specifier, { external: specifier })
-  }
-  const unique = [...new Set(specifiers)].filter(specifier => !resolved.has(specifier))
-  if (!unique.length) return new Map(specifiers.filter(item => resolved.has(item)).map(item => [item, resolved.get(item)!]))
+export function resolveImportUrls(unique: string[], importer: string) {
+  if (!unique.length) return []
   let results: Array<{ url?: string; error?: string; code?: string }>
   try {
     const response = execFileSync(process.execPath, [
@@ -48,10 +39,25 @@ export function resolveStaticImports(
     results = JSON.parse(response)
     if (!Array.isArray(results) || results.length !== unique.length) throw new Error('invalid resolver response')
   } catch (error) {
-    const failure = new Error(`Cannot run the Node static module resolver for '${importer}': ${error instanceof Error ? error.message : String(error)}`)
+    const failure = new Error(`Cannot run the Node module resolver for '${importer}': ${error instanceof Error ? error.message : String(error)}`)
     Object.defineProperty(failure, 'cause', { value: error, configurable: true })
     throw failure
   }
+  return results
+}
+
+export function resolveStaticImports(
+  specifiers: string[], importer: string, externals: Set<string>,
+  /** Keep explicit externals as written, for a host bundler to resolve. */
+  preserveExternals = false,
+): Map<string, ResolvedImport> {
+  const resolved = new Map<string, ResolvedImport>()
+  if (preserveExternals) {
+    for (const specifier of specifiers) if (externals.has(specifier)) resolved.set(specifier, { external: specifier })
+  }
+  const unique = [...new Set(specifiers)].filter(specifier => !resolved.has(specifier))
+  if (!unique.length) return new Map(specifiers.filter(item => resolved.has(item)).map(item => [item, resolved.get(item)!]))
+  const results = resolveImportUrls(unique, importer)
   unique.forEach((specifier, index) => {
     const result = results[index]
     if (result.code === 'ERR_UNSUPPORTED_DIR_IMPORT' && (specifier.startsWith('./') || specifier.startsWith('../'))) {

@@ -1,4 +1,5 @@
 import { bundleModuleSource } from './bundler'
+import { stageModuleEvaluation } from './module-evaluation'
 import { outputOptions } from './ai-notice'
 import { compileProgram, resolveRuntimeMode } from './core-pipeline'
 import { CompileError, compileStep } from './diagnostics'
@@ -71,7 +72,7 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     hostImports: linked.hostImports,
     hostExports: linked.hostExports,
     hostStarExports: linked.hostStarExports,
-    moduleInstance: { functionExports: linked.functionExports, varExports: linked.varExports },
+    stageModule: file => stageModuleEvaluation(file, linked),
     sourceMap: options.sourcemap ? { inputMap: linked.map } : undefined,
     sharedRuntime: options.sharedRuntime ? { specifier: options.runtimeImport! } : undefined,
     hostModule: { dynamicImports: linked.dynamicImports, importMeta: linked.importMeta, hotMarkers: linked.hotMarkers },

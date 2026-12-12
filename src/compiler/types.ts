@@ -73,6 +73,8 @@ export interface FunctionMeta {
   generator: boolean
   strict: boolean
   method: boolean
+  /** Defer allocating the instance until a derived class reaches super(). */
+  derivedConstructor?: boolean
   module: boolean
   length: number
   parameterEnd?: number
@@ -101,7 +103,14 @@ export interface ProgramArtifact {
    * cycles can call exported functions early. Listed exports get host bindings
    * initialized at instantiation like their native counterparts.
    */
-  moduleInstance?: { functionExports: string[]; varExports: string[] }
+  moduleInstance?: {
+    functionExports: string[]
+    varExports: string[]
+    /** One group of export aliases for each lexical initialization, in evaluation order. */
+    lexicalExports: string[][]
+    /** Ordinary function declarations sharing a stable hoisted host identity. */
+    linkedFunctions: string[][]
+  }
   /** Import the interpreter from a shared runtime module instead of embedding it. */
   sharedRuntime?: { specifier: string }
   /**

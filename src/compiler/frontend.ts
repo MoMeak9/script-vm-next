@@ -4,6 +4,7 @@ import type { NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 import { normalizeFunctionParameters } from './parameter-normalization'
 import { inferFunctionNames } from './named-evaluation'
+import { CompileError } from './diagnostics'
 
 // Babel publishes CommonJS. Native ESM and browser bundlers may expose its
 // callable default one level below the module's default export.
@@ -199,301 +200,70 @@ function transformSuperCalls(
 }
 
 interface PrivateDescriptor {
-  name: string
   static: boolean
   kind: 'field' | 'method' | 'accessor'
   storageId: t.Identifier
-  brandId?: t.Identifier
-  implId?: t.Identifier
-  getterId?: t.Identifier
-  setterId?: t.Identifier
+  implementation?: t.FunctionExpression
+  setter?: t.FunctionExpression
 }
 
 // Reserved names are injected after parsing and cannot be declared by source
 // code. LOAD_GLOBAL resolves them to VM-private host intrinsics, so class
 // helpers do not accidentally capture a user's Object/WeakMap/etc. binding.
-function classIntrinsic(name: 'Object' | 'WeakMap' | 'WeakSet' | 'TypeError' | 'ReferenceError' | 'Reflect' | 'PropertyKey' | 'Proxy' | 'FunctionName'): t.Identifier {
+function classIntrinsic(name: 'Object' | 'TypeError' | 'ReferenceError' | 'Reflect' | 'PropertyKey' | 'Proxy' | 'FunctionName'): t.Identifier {
   return t.identifier(`@script-vm/intrinsic/${name}`)
 }
 
-function createPrivateReferenceHelper(kind: 'Field' | 'Accessor'): t.FunctionDeclaration {
-  const field = kind === 'Field'
-  const args = field ? ['map', 'receiver'] : ['receiver', 'brand', 'getter', 'setter']
-  const getArgs = field ? ['map', 'receiver'] : ['receiver', 'brand', 'getter']
-  const setArgs = field ? ['map', 'receiver', 'value'] : ['receiver', 'brand', 'setter', 'value']
-  return t.functionDeclaration(
-    classLocal(`private${kind}Ref`),
-    args.map(name => t.identifier(name)),
-    t.blockStatement([
-      t.returnStatement(t.callExpression(
-        t.memberExpression(classIntrinsic('Object'), t.identifier('defineProperty')),
-        [t.objectExpression([]), t.stringLiteral('value'), t.objectExpression([
-          t.objectProperty(t.identifier('get'), t.functionExpression(null, [], t.blockStatement([
-            t.returnStatement(t.callExpression(classLocal(`private${kind}Get`), getArgs.map(name => t.identifier(name)))),
-          ]))),
-          t.objectProperty(t.identifier('set'), t.functionExpression(null, [t.identifier('value')], t.blockStatement([
-            t.expressionStatement(t.callExpression(classLocal(`private${kind}Set`), setArgs.map(name => t.identifier(name)))),
-          ]))),
-        ])]
-      )),
-    ])
-  )
-}
-
-function createPrivateHelpers(): t.Statement[] {
-  return [
-    createPrivateReferenceHelper('Field'),
-    createPrivateReferenceHelper('Accessor'),
-    t.functionDeclaration(
-      classLocal('privateFieldGet'),
-      [t.identifier('map'), t.identifier('receiver')],
-      t.blockStatement([
-        t.ifStatement(
-          t.unaryExpression('!', t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('has')),
-            [t.identifier('receiver')]
-          )),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot read private member from an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.returnStatement(
-          t.callExpression(t.memberExpression(t.identifier('map'), t.identifier('get')), [t.identifier('receiver')])
-        ),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateFieldSet'),
-      [t.identifier('map'), t.identifier('receiver'), t.identifier('value')],
-      t.blockStatement([
-        t.ifStatement(
-          t.unaryExpression('!', t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('has')),
-            [t.identifier('receiver')]
-          )),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot write private member to an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.expressionStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('set')),
-            [t.identifier('receiver'), t.identifier('value')]
-          )
-        ),
-        t.returnStatement(t.identifier('value')),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateFieldInit'),
-      [t.identifier('map'), t.identifier('receiver'), t.identifier('value')],
-      t.blockStatement([
-        t.ifStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('has')),
-            [t.identifier('receiver')]
-          ),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot initialize the same private elements twice on an object')])
-            ),
-          ])
-        ),
-        t.expressionStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('map'), t.identifier('set')),
-            [t.identifier('receiver'), t.identifier('value')]
-          )
-        ),
-        t.returnStatement(t.identifier('value')),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateMethod'),
-      [t.identifier('receiver'), t.identifier('brand'), t.identifier('fn')],
-      t.blockStatement([
-        t.ifStatement(
-          t.unaryExpression('!', t.callExpression(
-            t.memberExpression(t.identifier('brand'), t.identifier('has')),
-            [t.identifier('receiver')]
-          )),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot access private method on an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.returnStatement(t.identifier('fn')),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateAccessorGet'),
-      [t.identifier('receiver'), t.identifier('brand'), t.identifier('getter')],
-      t.blockStatement([
-        t.ifStatement(
-          t.logicalExpression(
-            '&&',
-            t.identifier('brand'),
-            t.unaryExpression(
-              '!',
-              t.callExpression(
-                t.memberExpression(t.identifier('brand'), t.identifier('has')),
-                [t.identifier('receiver')]
-              )
-            )
-          ),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot access private accessor on an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.returnStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('getter'), t.identifier('call')),
-            [t.identifier('receiver')]
-          )
-        ),
-      ])
-    ),
-    t.functionDeclaration(
-      classLocal('privateAccessorSet'),
-      [t.identifier('receiver'), t.identifier('brand'), t.identifier('setter'), t.identifier('value')],
-      t.blockStatement([
-        t.ifStatement(
-          t.logicalExpression(
-            '&&',
-            t.identifier('brand'),
-            t.unaryExpression(
-              '!',
-              t.callExpression(
-                t.memberExpression(t.identifier('brand'), t.identifier('has')),
-                [t.identifier('receiver')]
-              )
-            )
-          ),
-          t.blockStatement([
-            t.throwStatement(
-              t.newExpression(classIntrinsic('TypeError'), [t.stringLiteral('Cannot access private accessor on an object whose class did not declare it')])
-            ),
-          ])
-        ),
-        t.expressionStatement(
-          t.callExpression(
-            t.memberExpression(t.identifier('setter'), t.identifier('call')),
-            [t.identifier('receiver'), t.identifier('value')]
-          )
-        ),
-        t.returnStatement(t.identifier('value')),
-      ])
-    ),
-  ]
-}
-
-// Keep assignment/update nodes intact so ordinary lowering owns operator semantics.
-// The reference helpers capture the receiver once and defer brand/accessor checks
-// until GetValue/PutValue, including after the RHS for a simple assignment.
-function privateWriteReference(descriptor: PrivateDescriptor, receiver: t.Expression): t.MemberExpression {
-  const reference = descriptor.kind === 'accessor'
-    ? t.callExpression(classLocal('privateAccessorRef'), [
-        receiver,
-        descriptor.brandId!,
-        descriptor.getterId ?? t.unaryExpression('void', t.numericLiteral(0)),
-        descriptor.setterId ?? t.unaryExpression('void', t.numericLiteral(0)),
-      ])
-    : t.callExpression(classLocal('privateFieldRef'), [descriptor.storageId, receiver])
-  return t.memberExpression(reference, t.identifier('value'))
+function privateOperation(descriptor: PrivateDescriptor, operation: 'read' | 'reference' | 'forCall' | 'has' | 'init', ...args: t.Expression[]) {
+  return t.callExpression(t.memberExpression(t.cloneNode(descriptor.storageId), t.identifier(operation)), args)
 }
 
 function transformPrivateAst(ast: t.File, descriptors: Map<string, PrivateDescriptor>) {
+  if (!descriptors.size) return
+  // A nested class shadows only names declared in its own body. Its heritage
+  // expression is outside that body's private environment.
+  const descriptorFor = (path: NodePath, name: string) => {
+    const descriptor = descriptors.get(name)
+    if (descriptor && !path.findParent(parent => parent.isClassBody() && parent.node.body.some(member =>
+      (t.isClassPrivateMethod(member) || t.isClassPrivateProperty(member)) && member.key.id.name === name
+    ))) return descriptor
+  }
   traverse(ast, {
-    UpdateExpression(path) {
-      const argument = path.node.argument
-      if (!t.isMemberExpression(argument) || !t.isPrivateName(argument.property)) return
-      const descriptor = descriptors.get(argument.property.id.name)
-      if (!descriptor || descriptor.kind === 'method') return
-      path.node.argument = privateWriteReference(descriptor, argument.object as t.Expression)
-    },
-    AssignmentExpression(path) {
-      const left = path.node.left
-      if (!t.isMemberExpression(left) || !t.isPrivateName(left.property)) return
-      const descriptor = descriptors.get(left.property.id.name)
-      if (!descriptor || descriptor.kind === 'method') return
-      path.node.left = privateWriteReference(descriptor, left.object as t.Expression)
-    },
-    CallExpression: {
-      exit(path) {
-        const callee = path.node.callee
-        if (!t.isMemberExpression(callee) || !t.isPrivateName(callee.property)) return
-        const descriptor = descriptors.get(callee.property.id.name)
-        if (!descriptor || descriptor.kind !== 'method') return
-        const receiver = callee.object as t.Expression
-        path.replaceWith(
-          t.callExpression(
-            t.memberExpression(
-              descriptor.static
-                ? descriptor.storageId
-                : t.callExpression(classLocal('privateMethod'), [receiver, descriptor.brandId!, descriptor.implId!]),
-              t.identifier('call')
-            ),
-            [t.cloneNode(receiver, true), ...path.node.arguments]
-          )
-        )
-        path.skip()
-      },
-    },
-    MemberExpression: {
-      exit(path) {
-        if (!t.isPrivateName(path.node.property)) return
-        if (path.parentPath.isCallExpression({ callee: path.node })) return
-        const descriptor = descriptors.get(path.node.property.id.name)
-        if (!descriptor) return
-        const receiver = path.node.object as t.Expression
-        if (descriptor.kind === 'accessor') {
-          path.replaceWith(t.callExpression(classLocal('privateAccessorGet'), [
-            receiver,
-            descriptor.brandId!,
-            descriptor.getterId ?? t.unaryExpression('void', t.numericLiteral(0)),
-          ]))
-        } else if (descriptor.kind === 'field') {
-          path.replaceWith(t.callExpression(classLocal('privateFieldGet'), [descriptor.storageId, receiver]))
-        } else {
-          path.replaceWith(
-            descriptor.static
-              ? descriptor.storageId
-              : t.callExpression(
-                  t.memberExpression(
-                    t.callExpression(classLocal('privateMethod'), [receiver, descriptor.brandId!, descriptor.implId!]),
-                    t.identifier('bind')
-                  ),
-                  [t.cloneNode(receiver, true)]
-                )
-          )
-        }
-        path.skip()
-      },
-    },
+    BinaryExpression: { exit(path) {
+      const { operator, left, right } = path.node
+      if (operator !== 'in' || !t.isPrivateName(left)) return
+      const descriptor = descriptorFor(path, left.id.name)
+      if (descriptor) path.replaceWith(atSource(privateOperation(descriptor, 'has', right), path.node))
+    } },
+    MemberExpression: { exit(path) {
+      const { property, object } = path.node
+      if (!t.isPrivateName(property)) return
+      const descriptor = descriptorFor(path, property.id.name)
+      if (!descriptor) return
+      const parent = path.parentPath
+      const writes = parent.isAssignmentExpression({ left: path.node }) || parent.isUpdateExpression({ argument: path.node })
+        || parent.isForInStatement({ left: path.node }) || parent.isForOfStatement({ left: path.node })
+      if (writes) {
+        const reference = privateOperation(descriptor, 'reference', object as t.Expression)
+        path.replaceWith(atSource(t.memberExpression(reference, t.identifier('value')), path.node))
+      } else {
+        const operation = parent.isCallExpression({ callee: path.node }) ? 'forCall' : 'read'
+        path.replaceWith(atSource(privateOperation(descriptor, operation, object as t.Expression), path.node))
+      }
+      path.skip()
+    } },
   })
 }
 
-function transformPrivateReferences(targetNode: t.Node, descriptors: Map<string, PrivateDescriptor>, _classId: t.Identifier) {
-  const ast = t.file(t.program([t.expressionStatement(targetNode as t.Expression)]))
+function transformPrivateReferences(expression: t.Expression, descriptors: Map<string, PrivateDescriptor>) {
+  const ast = t.file(t.program([t.expressionStatement(expression)]))
   transformPrivateAst(ast, descriptors)
   return (ast.program.body[0] as t.ExpressionStatement).expression
 }
 
-function transformPrivateBody(bodyStatements: t.Statement[], descriptors: Map<string, PrivateDescriptor>, _classId: t.Identifier) {
-  const ast = t.file(t.program([
-    t.functionDeclaration(t.identifier('_tmp_private'), [], t.blockStatement(bodyStatements)),
-  ]))
-  transformPrivateAst(ast, descriptors)
-  const transformed = [...(ast.program.body[0] as t.FunctionDeclaration).body.body]
-  bodyStatements.length = 0
-  bodyStatements.push(...transformed)
+function transformPrivateBody(bodyStatements: t.Statement[], descriptors: Map<string, PrivateDescriptor>) {
+  const fn = t.functionDeclaration(t.identifier('_tmp_private'), [], t.blockStatement(bodyStatements))
+  transformPrivateAst(t.file(t.program([fn])), descriptors)
 }
 
 function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, classId: t.Identifier, namespace: string): t.Expression {
@@ -504,9 +274,9 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   const statements: t.Statement[] = []
   const superParam = superClass ? classLocal('super') : null
   const methodInitializers: t.Statement[] = []
+  const staticMethodInitializers: t.Statement[] = []
   const privateDescriptors = new Map<string, PrivateDescriptor>()
-  const helperStatements = createPrivateHelpers()
-  helperStatements.push(...classHelper(`
+  const helperStatements = classHelper(`
     function superRef(home, receiver, key) {
       var base = Object.getPrototypeOf(home);
       var converted = false;
@@ -532,109 +302,44 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
       if (kind === 'value') descriptor.writable = true;
       Object.defineProperty(target, key, descriptor);
     }
-  `, ['superRef', 'deleteSuper', 'defineMethod']))
+  `, ['superRef', 'deleteSuper', 'defineMethod'])
 
-  if (body.some((member) => t.isClassAccessorProperty(member) || t.isClassPrivateProperty(member) && member.static && !member.value && false)) {
-    // keep placeholder to avoid unsupported syntax slipping through silently
-  }
-
+  // Collect declarations before rewriting any bodies, including both halves of
+  // private accessors. All methods are installed before any field initializer.
   for (const member of body) {
-    if (t.isClassPrivateMethod(member)) {
-      const name = member.key.id.name
-      if (member.kind === 'get' || member.kind === 'set') {
-        // Private accessor: get #x() / set #x()
-        let descriptor = privateDescriptors.get(name)
-        if (!descriptor) {
-          const brandId = classLocal(`private-${classId.name}-${name}-brand`)
-          descriptor = {
-            name,
-            static: member.static,
-            kind: 'accessor',
-            storageId: brandId,
-            brandId,
-          }
-          privateDescriptors.set(name, descriptor)
-          helperStatements.push(
-            t.variableDeclaration('var', [t.variableDeclarator(brandId, t.newExpression(classIntrinsic('WeakSet'), []))])
-          )
-          const initializeBrand = t.expressionStatement(
-            t.callExpression(t.memberExpression(brandId, t.identifier('add')), [member.static ? classId : t.thisExpression()])
-          )
-          if (member.static) helperStatements.push(initializeBrand)
-          else methodInitializers.push(initializeBrand)
-        }
-
-        const accessorImplId = classLocal(`private-${classId.name}-${member.kind}-${name}`)
-        if (member.kind === 'get') {
-          descriptor.getterId = accessorImplId
-        } else {
-          descriptor.setterId = accessorImplId
-        }
-
-        continue
-      }
-      const implId = classLocal(`private-${classId.name}-${name}-impl`)
-      if (member.static) {
-        privateDescriptors.set(name, {
-          name,
-          static: true,
-          kind: 'method',
-          storageId: implId,
-        })
-      } else {
-        const brandId = classLocal(`private-${classId.name}-${name}-brand`)
-        privateDescriptors.set(name, {
-          name,
-          static: false,
-          kind: 'method',
-          storageId: brandId,
-          brandId,
-          implId,
-        })
-        helperStatements.push(
-          t.variableDeclaration('var', [t.variableDeclarator(brandId, t.newExpression(classIntrinsic('WeakSet'), []))])
-        )
-        methodInitializers.push(
-          t.expressionStatement(
-            t.callExpression(t.memberExpression(brandId, t.identifier('add')), [t.thisExpression()])
-          )
-        )
-      }
-
-      continue
-    }
-
-    if (t.isClassPrivateProperty(member)) {
-      const name = member.key.id.name
-      const storageId = classLocal(`private-${classId.name}-${name}`)
-      privateDescriptors.set(name, {
-        name,
-        static: member.static,
-        kind: 'field',
-        storageId,
-      })
-
-      helperStatements.push(
-        t.variableDeclaration('var', [t.variableDeclarator(storageId, t.newExpression(classIntrinsic('WeakMap'), []))])
-      )
-    }
+    if (!t.isClassPrivateMethod(member) && !t.isClassPrivateProperty(member)) continue
+    const name = member.key.id.name
+    privateDescriptors.set(name, {
+      kind: t.isClassPrivateProperty(member) ? 'field' : member.kind === 'method' ? 'method' : 'accessor',
+      static: member.static,
+      storageId: classLocal(`private-${name}`),
+    })
   }
 
-  // Private bodies can refer to members declared later in the class, or to the
-  // other half of an accessor pair, so transform after descriptor registration.
   for (const member of body) {
     if (!t.isClassPrivateMethod(member)) continue
-    const descriptor = privateDescriptors.get(member.key.id.name)!
-    const implId = member.kind === 'get' ? descriptor.getterId!
-      : member.kind === 'set' ? descriptor.setterId!
-      : descriptor.implId ?? descriptor.storageId
+    const name = member.key.id.name
+    const descriptor = privateDescriptors.get(name)!
     const methodBody = t.cloneNode(member.body, true)
     transformSuperCalls(methodBody.body, classId, member.static)
-    transformPrivateBody(methodBody.body, privateDescriptors, classId)
+    transformPrivateBody(methodBody.body, privateDescriptors)
     methodBody.directives = [t.directive(t.directiveLiteral('use strict'))]
     const impl = t.functionExpression(null, member.params as t.Identifier[], methodBody, member.generator, member.async)
-    impl.extra = { ...member.extra, scriptVmMethod: true }
-    helperStatements.push(t.variableDeclaration('var', [t.variableDeclarator(implId, impl)]))
+    impl.extra = { ...member.extra, scriptVmMethod: true, vmFunctionName: '#' + name }
+    if (member.kind === 'set') descriptor.setter = impl
+    else descriptor.implementation = impl
+  }
+
+  for (const descriptor of privateDescriptors.values()) {
+    const absent = () => t.unaryExpression('void', t.numericLiteral(0))
+    const create = iteratorIntrinsic('CreatePrivateElement', [
+      t.stringLiteral(descriptor.kind), descriptor.implementation ?? absent(), descriptor.setter ?? absent(),
+    ])
+    helperStatements.push(t.variableDeclaration('const', [t.variableDeclarator(descriptor.storageId, create)]))
+    if (descriptor.kind !== 'field') {
+      const initializers = descriptor.static ? staticMethodInitializers : methodInitializers
+      initializers.push(t.expressionStatement(privateOperation(descriptor, 'init', t.thisExpression())))
+    }
   }
 
   statements.push(...helperStatements)
@@ -652,7 +357,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
       return param
     })
     constructorBody = [...constructorMethod.body.body]
-    transformPrivateBody(constructorBody, privateDescriptors, classId)
+    transformPrivateBody(constructorBody, privateDescriptors)
   } else if (superClass) {
     constructorBody = [
       t.expressionStatement(
@@ -666,75 +371,72 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   }
 
   const orderedInstanceInitializers = [...methodInitializers]
-  const orderedStaticAssignments: t.Statement[] = []
+  const orderedStaticAssignments = [...staticMethodInitializers]
+  const fieldKeys = new Map<t.ClassProperty, t.VariableDeclaration>()
 
   for (const member of body) {
-    if (t.isClassPrivateProperty(member)) {
-      const descriptor = privateDescriptors.get(member.key.id.name)!
-      const initExpr = member.value
-        ? transformPrivateReferences(t.cloneNode(member.value, true), privateDescriptors, classId) as t.Expression
-        : t.identifier('undefined')
+    if (t.isStaticBlock(member)) {
+      const block = member.body.map(statement => t.cloneNode(statement, true))
+      transformPrivateBody(block, privateDescriptors)
+      transformSuperCalls(block, classId, true)
+      // Each block has a separate var scope and the class as its receiver.
+      orderedStaticAssignments.push(t.expressionStatement(iteratorIntrinsic('Apply', [
+        t.functionExpression(null, [], strictClassBody(block)), t.cloneNode(classId), t.arrayExpression([]),
+      ])))
+      continue
+    }
+    if (!t.isClassProperty(member) && !t.isClassPrivateProperty(member)) continue
 
-      if (member.static) {
-        orderedStaticAssignments.push(
-          t.expressionStatement(t.callExpression(classLocal('privateFieldInit'), [descriptor.storageId, classId, initExpr]))
-        )
-      } else {
-        orderedInstanceInitializers.push(
-          t.expressionStatement(
-            t.callExpression(classLocal('privateFieldInit'), [descriptor.storageId, t.thisExpression(), initExpr])
-          )
-        )
-      }
+    const initializers = member.static ? orderedStaticAssignments : orderedInstanceInitializers
+    const temporaries = member.extra?.vmFieldTemporaries as t.Statement[] | undefined
+    if (temporaries) initializers.push(...temporaries)
+    const value = member.value
+      ? transformPrivateReferences(t.cloneNode(member.value, true), privateDescriptors)
+      : t.unaryExpression('void', t.numericLiteral(0))
+    const anonymous = t.isArrowFunctionExpression(value) || t.isFunctionExpression(value) && !value.id
+    if (t.isClassPrivateProperty(member)) {
+      const name = member.key.id.name
+      if (anonymous || t.isClassExpression(value) && !value.id) value.extra = { ...value.extra, vmFunctionName: '#' + name }
+      const init = privateOperation(privateDescriptors.get(name)!, 'init', t.thisExpression(), value)
+      initializers.push(t.expressionStatement(atSource(init, member)))
       continue
     }
 
-    if (t.isClassProperty(member)) {
-      const value = member.value
-        ? transformPrivateReferences(t.cloneNode(member.value, true), privateDescriptors, classId) as t.Expression
-        : t.identifier('undefined')
-      if (member.static) {
-        orderedStaticAssignments.push(
-          t.expressionStatement(
-            t.assignmentExpression(
-              '=',
-              t.memberExpression(classId, member.key as t.Expression, member.computed),
-              value
-            )
-          )
-        )
-      } else {
-        const left = t.memberExpression(t.thisExpression(), member.key as t.Expression, member.computed)
-        orderedInstanceInitializers.push(
-          t.expressionStatement(t.assignmentExpression('=', left, value))
-        )
-      }
+    let key: t.Expression
+    if (member.computed) {
+      // Compute and coerce the key once during class definition, interleaved
+      // with method keys. Only the value expression runs per instance.
+      key = classLocal(`field-key-${fieldKeys.size}`)
+      const expression = transformPrivateReferences(member.key as t.Expression, privateDescriptors)
+      fieldKeys.set(member, t.variableDeclaration('const', [
+        t.variableDeclarator(key, iteratorIntrinsic('PropertyKey', [expression])),
+      ]))
+    } else {
+      key = t.isIdentifier(member.key) ? t.stringLiteral(member.key.name)
+        : t.isNumericLiteral(member.key) ? t.stringLiteral(String(member.key.value)) : member.key as t.Expression
     }
+    if (t.isClassExpression(value) && !value.id) value.extra = { ...value.extra, vmClassNameExpression: key }
+    const define = iteratorIntrinsic('ObjectDefineData', [
+      t.thisExpression(), t.cloneNode(key), value, t.booleanLiteral(anonymous),
+    ])
+    initializers.push(t.expressionStatement(atSource(define, member)))
+  }
 
-    if ((t as any).isStaticBlock && (t as any).isStaticBlock(member)) {
-      const blockBody = (member as any).body as t.Statement[]
-      const transformedBody = blockBody.map(stmt => {
-        const cloned = t.cloneNode(stmt, true)
-        transformPrivateBody([cloned], privateDescriptors, classId)
-        return cloned
-      })
-      orderedStaticAssignments.push(
-        t.expressionStatement(
-          t.callExpression(
-            t.memberExpression(
-              t.functionExpression(null, [], t.blockStatement(transformedBody)),
-              t.identifier('call')
-            ),
-            [t.cloneNode(classId)]
-          )
-        )
-      )
-    }
+  // Field expressions close over the class environment, never over constructor
+  // parameters, its local variables or its new.target. Derived classes call
+  // this initializer with the object returned by super(), after binding this.
+  const initializeInstance: t.Statement[] = []
+  if (orderedInstanceInitializers.length) {
+    transformSuperCalls(orderedInstanceInitializers, classId)
+    const initialize = classLocal('initializeInstance')
+    statements.push(t.functionDeclaration(initialize, [], strictClassBody(orderedInstanceInitializers)))
+    initializeInstance.push(t.expressionStatement(iteratorIntrinsic('Apply', [
+      t.cloneNode(initialize), superClass ? classLocal('thisValue') : t.thisExpression(), t.arrayExpression([]),
+    ])))
   }
 
   if (superClass) {
     transformSuperCalls(constructorBody, classId, false, true)
-    transformSuperCalls(orderedInstanceInitializers, classId, false, true)
     const helpers = classHelper(`
       var thisValue, returnValue;
       function getThis() {
@@ -755,7 +457,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
       }
     `, ['thisValue', 'returnValue', 'getThis', 'initThis', 'finish'])
     const initializer = helpers.find(statement => t.isFunctionDeclaration(statement) && statement.id?.name === classLocal('initThis').name) as t.FunctionDeclaration
-    initializer.body.body.splice(2, 0, ...orderedInstanceInitializers)
+    initializer.body.body.splice(2, 0, ...initializeInstance)
     const parameterEnd = constructorBody.findIndex(statement => statement.extra?.vmParameterPreludeEnd)
     const parameterPrelude = parameterEnd < 0 ? [] : constructorBody.splice(0, parameterEnd + 1)
     const returnBlock = t.blockStatement([
@@ -773,7 +475,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
     ]
   } else {
     transformSuperCalls(constructorBody, classId)
-    constructorBody.unshift(...orderedInstanceInitializers)
+    constructorBody.unshift(...initializeInstance)
   }
   constructorBody.unshift(t.ifStatement(
     t.unaryExpression('!', t.metaProperty(t.identifier('new'), t.identifier('target'))),
@@ -783,6 +485,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   constructor.extra = {
     ...node.extra, ...constructorMethod?.extra,
     vmFunctionName: node.extra?.vmFunctionName ?? node.id?.name ?? '',
+    vmDerivedConstructor: Boolean(superClass),
   }
   statements.push(constructor)
 
@@ -845,7 +548,11 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   )))
 
   for (const member of body) {
-    if (t.isClassProperty(member) || t.isClassPrivateProperty(member) || t.isClassPrivateMethod(member)) continue
+    if (t.isClassProperty(member)) {
+      const key = fieldKeys.get(member)
+      if (key) statements.push(key)
+      continue
+    }
 
     if (!t.isClassMethod(member) || member.kind === 'constructor') {
       continue
@@ -853,7 +560,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
 
     const methodBody = t.cloneNode(member.body, true)
     transformSuperCalls(methodBody.body, classId, member.static)
-    transformPrivateBody(methodBody.body, privateDescriptors, classId)
+    transformPrivateBody(methodBody.body, privateDescriptors)
     methodBody.directives = [t.directive(t.directiveLiteral('use strict'))]
     const fn = t.functionExpression(
       null,
@@ -863,7 +570,7 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
       member.async
     )
     fn.extra = { ...member.extra, scriptVmMethod: true }
-    const key = member.computed ? member.key as t.Expression
+    const key = member.computed ? transformPrivateReferences(member.key as t.Expression, privateDescriptors)
       : t.isIdentifier(member.key) ? t.stringLiteral(member.key.name) : member.key as t.Expression
 
     statements.push(t.expressionStatement(t.callExpression(classLocal('defineMethod'), [
@@ -879,13 +586,9 @@ function buildClassEvaluation(node: t.ClassDeclaration | t.ClassExpression, clas
   if (orderedStaticAssignments.length > 0) {
     transformSuperCalls(orderedStaticAssignments, classId, true)
     // Static field initializers evaluate with the class as their `this` value.
-    statements.push(t.expressionStatement(t.callExpression(
-      t.memberExpression(
-        t.functionExpression(null, [], t.blockStatement(orderedStaticAssignments)),
-        t.identifier('call')
-      ),
-      [t.cloneNode(classId)]
-    )))
+    statements.push(t.expressionStatement(iteratorIntrinsic('Apply', [
+      t.functionExpression(null, [], strictClassBody(orderedStaticAssignments)), t.cloneNode(classId), t.arrayExpression([]),
+    ])))
   }
 
   statements.push(t.expressionStatement(classId))
@@ -1056,34 +759,25 @@ function buildConcatArgs(elements: (t.Expression | t.SpreadElement)[]): t.Expres
   return iteratorIntrinsic('FlattenArrays', [t.arrayExpression(groups)])
 }
 
-function getEnclosingBody(path: any): t.Statement[] {
-  let functionPath
+function getEnclosingBody(path: NodePath): t.Statement[] {
   for (let child = path; child.parentPath; child = child.parentPath) {
     const parent = child.parentPath
+    if (parent.isProgram()) return parent.node.body as t.Statement[]
+    if (parent.isStaticBlock()) return parent.node.body
+    // The initializer frame is created later by buildClassEvaluation. Keep its
+    // temporaries with the field, including when a nested class gets cloned.
+    // Computed keys still run in the enclosing frame at class definition time.
+    if ((parent.isClassProperty() || parent.isClassPrivateProperty()) && child.key === 'value') {
+      const extra = parent.node.extra ??= {}
+      return (extra.vmFieldTemporaries ??= []) as t.Statement[]
+    }
     if (!parent.isFunction()) continue
     // A method's computed key is evaluated outside its own function body.
-    // Temporaries introduced there belong to the surrounding execution frame.
     if ((parent.isClassMethod() || parent.isObjectMethod()) && parent.node.computed && child.key === 'key') continue
-    functionPath = parent
+    if (t.isBlockStatement(parent.node.body)) return parent.node.body.body
     break
   }
-  if (functionPath && 'body' in functionPath.node) {
-    if (t.isBlockStatement((functionPath.node as any).body)) {
-      return ((functionPath.node as any).body as t.BlockStatement).body
-    }
-    if (functionPath.isArrowFunctionExpression()) {
-      ;(functionPath.node as t.ArrowFunctionExpression).body = t.blockStatement([
-        t.returnStatement((functionPath.node as t.ArrowFunctionExpression).body as t.Expression),
-      ])
-      return ((functionPath.node as t.ArrowFunctionExpression).body as t.BlockStatement).body
-    }
-  }
-
-  const programPath = path.scope.getProgramParent().path
-  if (!programPath || !t.isProgram(programPath.node)) {
-    throw new Error('Unable to declare temporary binding for normalized expression')
-  }
-  return programPath.node.body
+  throw new Error('Unable to declare temporary binding for normalized expression')
 }
 
 function declareTempBindings(path: any, ids: t.Identifier[]) {
@@ -1212,196 +906,122 @@ function buildObjectLiteralSequence(
   return t.sequenceExpression(items)
 }
 
-type OptionalChainSegment =
-  | { type: 'member'; optional: boolean; computed: boolean; property: t.Expression | t.Identifier }
-  | { type: 'call'; optional: boolean; args: (t.Expression | t.SpreadElement)[] }
-
-type OptionalChainState =
-  | { type: 'value'; expr: t.Expression }
-  | { type: 'member'; object: t.Expression; property: t.Expression | t.Identifier; computed: boolean }
-
-function isOptionalChainRoot(path: any): boolean {
-  const parent = path.parentPath
-  if (!parent) return true
-  if ((parent.isOptionalMemberExpression() || parent.isMemberExpression()) && parent.node.object === path.node) {
-    return false
-  }
-  if ((parent.isOptionalCallExpression() || parent.isCallExpression()) && parent.node.callee === path.node) {
-    return false
-  }
-  return true
+function atSource<T extends t.Node>(replacement: T, source: t.Node): T {
+  replacement.loc = source.loc
+  return replacement
 }
 
-function extractOptionalChain(node: t.Expression): { base: t.Expression; segments: OptionalChainSegment[] } {
-  if (t.isOptionalMemberExpression(node) || t.isMemberExpression(node)) {
-    const chain = extractOptionalChain(node.object as t.Expression)
-    chain.segments.push({
-      type: 'member',
-      optional: t.isOptionalMemberExpression(node) ? node.optional : false,
-      computed: node.computed,
-      property: t.cloneNode(node.property as t.Expression | t.Identifier, true),
-    })
-    return chain
-  }
+type ChainNode = t.OptionalMemberExpression | t.OptionalCallExpression
+type CallArgs = (t.Expression | t.SpreadElement)[]
 
-  if (t.isOptionalCallExpression(node) || t.isCallExpression(node)) {
-    const chain = extractOptionalChain(node.callee as t.Expression)
-    chain.segments.push({
-      type: 'call',
-      optional: t.isOptionalCallExpression(node) ? node.optional : false,
-      args: node.arguments.map((arg) => {
-        if (!t.isExpression(arg) && !t.isSpreadElement(arg)) {
-          throw new Error('Unsupported optional call argument in script-vm-next')
-        }
-        return t.cloneNode(arg, true) as t.Expression | t.SpreadElement
-      }),
-    })
-    return chain
-  }
-
-  return { base: t.cloneNode(node, true), segments: [] }
+function isChain(node: t.Node): node is ChainNode {
+  return t.isOptionalMemberExpression(node) || t.isOptionalCallExpression(node)
 }
 
-function materializeOptionalChainState(state: OptionalChainState): t.Expression {
-  if (state.type === 'value') {
-    return t.cloneNode(state.expr, true)
-  }
-  return t.memberExpression(
-    t.cloneNode(state.object, true),
-    t.cloneNode(state.property as t.Expression | t.Identifier, true) as t.Expression | t.Identifier,
-    state.computed
-  )
+function isChainContinuation(path: NodePath): boolean {
+  const parent = path.parent
+  // A plain MemberExpression ends short-circuiting, as in (x?.y).z.
+  // A parenthesized call still needs the original Reference's receiver.
+  return t.isOptionalMemberExpression(parent) && parent.object === path.node
+    || (t.isOptionalCallExpression(parent) || t.isCallExpression(parent)) && parent.callee === path.node
+    || t.isUnaryExpression(parent, { operator: 'delete' }) && parent.argument === path.node
 }
 
-function buildCallFromParts(
-  callee: t.Expression,
-  receiver: t.Expression | null,
-  args: (t.Expression | t.SpreadElement)[]
-): t.Expression {
-  const clonedArgs = args.map((arg) => t.cloneNode(arg, true)) as (t.Expression | t.SpreadElement)[]
-  if (clonedArgs.some((arg) => t.isSpreadElement(arg))) {
-    return t.callExpression(
-      t.memberExpression(callee, t.identifier('apply')),
-      [receiver ? t.cloneNode(receiver, true) : t.identifier('undefined'), buildConcatArgs(clonedArgs)]
-    )
-  }
-  if (receiver) {
-    return t.callExpression(
-      t.memberExpression(callee, t.identifier('call')),
-      [t.cloneNode(receiver, true), ...(clonedArgs as t.Expression[])]
-    )
-  }
-  return t.callExpression(callee, clonedArgs as any)
+function voidZero(): t.UnaryExpression {
+  return t.unaryExpression('void', t.numericLiteral(0))
 }
 
-function buildCallFromState(state: OptionalChainState, args: (t.Expression | t.SpreadElement)[]): t.Expression {
-  if (state.type === 'member') {
-    if (!args.some((arg) => t.isSpreadElement(arg))) {
-      return t.callExpression(
-        t.memberExpression(
-          t.cloneNode(state.object, true),
-          t.cloneNode(state.property as t.Expression | t.Identifier, true) as t.Expression | t.Identifier,
-          state.computed
-        ),
-        args.map((arg) => t.cloneNode(arg, true)) as any
-      )
+function isNullish(id: t.Identifier): t.LogicalExpression {
+  return t.logicalExpression('||',
+    t.binaryExpression('===', t.cloneNode(id), t.nullLiteral()),
+    t.binaryExpression('===', t.cloneNode(id), voidZero()))
+}
+
+/** Capture the receiver while evaluating the callee itself, before the
+ * computed key, getter or arguments. Never consult a user's .call or .apply. */
+function callReference(callee: t.Expression, temp: () => t.Identifier) {
+  if (t.isCallExpression(callee) && t.isIdentifier(callee.callee, { name: '@script-vm/intrinsic/WithCalleeOf' })) {
+    const record = temp()
+    return {
+      fn: t.memberExpression(t.assignmentExpression('=', t.cloneNode(record), callee), t.identifier('callee')),
+      receiver: t.memberExpression(record, t.identifier('receiver')),
     }
-    return buildCallFromParts(materializeOptionalChainState(state), state.object, args)
   }
-  if (!args.some((arg) => t.isSpreadElement(arg))) {
-    return t.callExpression(t.cloneNode(state.expr, true), args.map((arg) => t.cloneNode(arg, true)) as any)
+  if (!t.isMemberExpression(callee)) return { fn: callee, receiver: voidZero() }
+  if (t.isSuper(callee.object)) return { fn: callee, receiver: t.thisExpression() }
+  const receiver = temp()
+  const object = t.assignmentExpression('=', t.cloneNode(receiver), callee.object)
+  return {
+    fn: atSource(t.memberExpression(object, callee.property, callee.computed), callee),
+    receiver,
   }
-  return buildCallFromParts(t.cloneNode(state.expr, true), null, args)
 }
 
-function desugarOptionalChain(path: any, nextId: () => string): t.Expression {
+function applyCall(fn: t.Expression, receiver: t.Expression, args: CallArgs): t.CallExpression {
+  return iteratorIntrinsic('Apply', [fn, receiver, buildConcatArgs(args)])
+}
+
+/** Process a continuous chain in one pass. Only Babel's Optional* nodes are
+ * part of it. Other expressions (including grouped chains) are already
+ * normalized by the child-first visitors. */
+function desugarOptionalChain(
+  path: NodePath,
+  root: ChainNode,
+  nextId: () => string,
+  action: 'read' | 'delete' | 'call' = 'read',
+): t.Expression {
   const temps: t.Identifier[] = []
-  const makeTemp = () => {
+  const temp = () => {
     const id = t.identifier(nextId())
     temps.push(id)
     return id
   }
-
-  const { base, segments } = extractOptionalChain(path.node as t.Expression)
-
-  const build = (index: number, state: OptionalChainState): t.Expression => {
-    if (index >= segments.length) {
-      return materializeOptionalChainState(state)
-    }
-
-    const segment = segments[index]
-    if (segment.type === 'member') {
-      if (!segment.optional) {
-        return build(index + 1, {
-          type: 'member',
-          object: materializeOptionalChainState(state),
-          property: segment.property,
-          computed: segment.computed,
-        })
-      }
-
-      const baseTemp = makeTemp()
-      return t.sequenceExpression([
-        t.assignmentExpression('=', baseTemp, materializeOptionalChainState(state)),
-        t.conditionalExpression(
-          t.binaryExpression('==', t.cloneNode(baseTemp, true), t.nullLiteral()),
-          t.identifier('undefined'),
-          build(index + 1, {
-            type: 'member',
-            object: t.cloneNode(baseTemp, true),
-            property: segment.property,
-            computed: segment.computed,
-          })
-        ),
-      ])
-    }
-
-    if (!segment.optional) {
-      return build(index + 1, { type: 'value', expr: buildCallFromState(state, segment.args) })
-    }
-
-    if (state.type === 'member') {
-      const objectTemp = makeTemp()
-      const calleeTemp = makeTemp()
-      return t.sequenceExpression([
-        t.assignmentExpression('=', objectTemp, t.cloneNode(state.object, true)),
-        t.assignmentExpression(
-          '=',
-          calleeTemp,
-          t.memberExpression(
-            t.cloneNode(objectTemp, true),
-            t.cloneNode(state.property as t.Expression | t.Identifier, true) as t.Expression | t.Identifier,
-            state.computed
-          )
-        ),
-        t.conditionalExpression(
-          t.binaryExpression('==', t.cloneNode(calleeTemp, true), t.nullLiteral()),
-          t.identifier('undefined'),
-          build(index + 1, {
-            type: 'value',
-            expr: buildCallFromParts(t.cloneNode(calleeTemp, true), t.cloneNode(objectTemp, true), segment.args),
-          })
-        ),
-      ])
-    }
-
-    const calleeTemp = makeTemp()
-    return t.sequenceExpression([
-      t.assignmentExpression('=', calleeTemp, t.cloneNode(state.expr, true)),
-      t.conditionalExpression(
-        t.binaryExpression('==', t.cloneNode(calleeTemp, true), t.nullLiteral()),
-        t.identifier('undefined'),
-        build(index + 1, {
-          type: 'value',
-          expr: buildCallFromParts(t.cloneNode(calleeTemp, true), null, segment.args),
-        })
-      ),
-    ])
+  const segments: ChainNode[] = []
+  let base: t.Expression = root
+  while (isChain(base)) {
+    segments.push(base)
+    base = (t.isOptionalMemberExpression(base) ? base.object : base.callee) as t.Expression
   }
 
-  const result = build(0, { type: 'value', expr: base })
+  let receiver: t.Expression = voidZero()
+  const shortCircuit = () => action === 'delete' ? t.booleanLiteral(true) : voidZero()
+  const build = (current: t.Expression): t.Expression => {
+    const part = segments.pop()
+    if (!part) {
+      if (action === 'delete') return t.unaryExpression('delete', current)
+      if (action === 'call') {
+        const ref = callReference(current, temp)
+        receiver = ref.receiver
+        return ref.fn
+      }
+      return current
+    }
+    const guard = (expr: t.Expression, resume: (id: t.Identifier) => t.Expression) => {
+      const id = temp()
+      return atSource(t.sequenceExpression([
+        t.assignmentExpression('=', t.cloneNode(id), expr),
+        t.conditionalExpression(isNullish(id), shortCircuit(), resume(id)),
+      ]), part)
+    }
+    if (t.isOptionalMemberExpression(part)) {
+      const member = (object: t.Expression) => build(atSource(t.memberExpression(object, part.property, part.computed), part))
+      return part.optional ? guard(current, member) : member(current)
+    }
+    const args = part.arguments as CallArgs
+    if (!part.optional && !args.some(arg => t.isSpreadElement(arg))) {
+      return build(atSource(t.callExpression(current, args), part))
+    }
+    const ref = callReference(current, temp)
+    const invoke = (fn: t.Expression) => build(atSource(applyCall(fn, ref.receiver, args), part))
+    return part.optional ? guard(ref.fn, invoke) : invoke(ref.fn)
+  }
+
+  let result = build(base)
+  // (obj?.fn)(args) calls even on a short circuit, so evaluate args and
+  // report a non-callable value in that case. obj?.fn(args) skips both.
+  if (action === 'call') result = applyCall(result, receiver, (path.node as t.CallExpression).arguments as CallArgs)
   declareTempBindings(path, temps)
-  return result
+  return atSource(result, path.node)
 }
 
 // ForIn/OfHeadEvaluation runs the head expression in an environment that holds
@@ -1441,7 +1061,7 @@ function isStrictCode(path: NodePath): boolean {
  * into an invocation of a callee record, so the with object can be supplied as
  * the receiver. `WithCalleeOf(f)` marks the reference; the `with` lowering
  * replaces it, and an unresolved marker evaluates to `f` with no receiver. */
-function markWithCallees(file: t.File, nextId: () => string) {
+function markWithCallees(file: t.File) {
   const insideInnermostWith = (path: NodePath, scope: any) => {
     const withPath = path.findParent(parent => parent.isWithStatement()) as NodePath<t.WithStatement> | null
     if (!withPath) return null
@@ -1460,22 +1080,12 @@ function markWithCallees(file: t.File, nextId: () => string) {
       path.replaceWith(iteratorIntrinsic('WithInvoke', [record(path.node.callee as t.Identifier), ...(path.node.arguments as t.Expression[])]))
     },
     OptionalCallExpression(path) {
-      const { node, parentPath } = path
-      // Only a complete `f?.(...)` chain is rewritten; longer chains keep their
-      // short-circuit handling (and an undefined receiver).
-      if (!node.optional || parentPath.isOptionalMemberExpression() || parentPath.isOptionalCallExpression()) return
+      const { node } = path
+      if (!node.optional) return
       if (!path.findParent(parent => parent.isWithStatement()) || !candidate(path, node.callee)) return
-      const target = t.identifier(nextId())
-      // Replace before declaring the temporary: declaring it can turn a concise
-      // arrow body into a block, which would leave this path detached.
-      const [replaced] = path.replaceWith(t.sequenceExpression([
-        t.assignmentExpression('=', t.cloneNode(target), record(node.callee as t.Identifier)),
-        t.conditionalExpression(
-          t.binaryExpression('==', t.memberExpression(t.cloneNode(target), t.identifier('callee')), t.nullLiteral()),
-          t.unaryExpression('void', t.numericLiteral(0)),
-          iteratorIntrinsic('WithInvoke', [t.cloneNode(target), ...(node.arguments as t.Expression[])])),
-      ]))
-      declareTempBindings(replaced, [target])
+      // The chain pass consumes the record at the call boundary, so even a
+      // longer chain like f?.().x retains the with object's receiver.
+      node.callee = record(node.callee)
     },
   })
 }
@@ -1588,7 +1198,7 @@ function desugarWithStatements(file: t.File, nextId: () => string, sourceName: (
   })
 }
 
-export function normalizeAst(file: t.File): t.File {
+export function normalizeAst(file: t.File, filename?: string, relativeImportMarker?: string): t.File {
   // Pass 1: Desugar destructuring, spread/rest, for-of/for-in/for-await-of, object methods, optional chaining, function params
   let desugarCounter = 0
   const reservedNames = new Set<string>()
@@ -1615,12 +1225,29 @@ export function normalizeAst(file: t.File): t.File {
     } })
   }
 
+  validateResourceDeclarations(file, filename)
+  traverse(file, {
+    // Canonicalize property names before destructuring and name inference.
+    BigIntLiteral(path) {
+      const parent = path.parent
+      if ('key' in parent && parent.key === path.node && 'computed' in parent && !parent.computed) {
+        path.replaceWith(atSource(t.stringLiteral(String(BigInt(path.node.value))), path.node))
+      }
+    },
+  })
   inferFunctionNames(file)
 
   // Normalize parameters before object/class visitors move their method bodies.
-  traverse(file, { Function: normalizeFunctionParameters })
+  traverse(file, { Function(path) {
+    // Establish a stable statement list before a child visitor introduces
+    // temporaries. Replacing a concise body from that visitor detaches its path.
+    if (path.isArrowFunctionExpression() && !t.isBlockStatement(path.node.body)) {
+      path.node.body = t.blockStatement([t.returnStatement(path.node.body)])
+    }
+    normalizeFunctionParameters(path)
+  } })
   traverse(file, { Identifier(path) { reservedNames.add(path.node.name) } })
-  markWithCallees(file, nextId)
+  markWithCallees(file)
   // Names present before desugaring are user bindings; later nextId() names
   // are compiler temporaries unless recorded here as a renamed source binding.
   const userNames = new Set(reservedNames)
@@ -1641,11 +1268,8 @@ export function normalizeAst(file: t.File): t.File {
   })
 
   traverse(file, {
-    BigIntLiteral(path: any) {
-      // Desugar 123n → BigInt("123") to avoid constant pool JSON serialization issues
-      path.replaceWith(
-        t.callExpression(t.identifier('BigInt'), [t.stringLiteral(path.node.value)])
-      )
+    BigIntLiteral(path) {
+      path.replaceWith(atSource(iteratorIntrinsic('BigInt', [t.stringLiteral(path.node.value)]), path.node))
     },
     TaggedTemplateExpression(path: any) {
       const node = path.node as t.TaggedTemplateExpression
@@ -1724,75 +1348,60 @@ export function normalizeAst(file: t.File): t.File {
       }
     },
 
-    CallExpression(path) {
-      // Class lowering must preserve super construction and new.target.
-      if (t.isSuper(path.node.callee) || t.isMemberExpression(path.node.callee) && t.isSuper(path.node.callee.object)) return
-      if (t.isImport(path.node.callee)) {
-        path.node.callee = t.identifier('__vm_import')
-        return
+    CallExpression: { exit(path) {
+      const { node } = path
+      const { callee } = node
+      if (isChain(callee)) {
+        path.replaceWith(desugarOptionalChain(path, callee, nextId, 'call'))
+      } else if (t.isImport(callee)) {
+        node.callee = t.identifier(node.arguments.length > 1
+          ? '@script-vm/intrinsic/ImportWithOptions' : '@script-vm/intrinsic/DynamicImport')
+      } else if (relativeImportMarker && t.isIdentifier(callee, { name: relativeImportMarker })) {
+        node.callee = t.identifier('@script-vm/intrinsic/RelativeSpecifier')
+      } else if (!t.isSuper(callee) && !(t.isMemberExpression(callee) && t.isSuper(callee.object))
+        && node.arguments.some(arg => t.isSpreadElement(arg))) {
+        const ref = callReference(callee as t.Expression, () => {
+          const receiver = t.identifier(nextId())
+          declareTempBindings(path, [receiver])
+          return receiver
+        })
+        path.replaceWith(atSource(applyCall(ref.fn, ref.receiver, node.arguments as CallArgs), node))
       }
-      if (!path.node.arguments.some(arg => t.isSpreadElement(arg))) return
-      const callee = path.node.callee
-      if (t.isMemberExpression(callee)) {
-        const objTmp = t.identifier(nextId())
-        const argsExpr = buildConcatArgs(path.node.arguments as (t.Expression | t.SpreadElement)[])
-        // Evaluate the receiver and method once, then consume arguments.
-        path.replaceWith(
-          t.sequenceExpression([
-            t.assignmentExpression('=', objTmp, callee.object as t.Expression),
-            iteratorIntrinsic('Apply', [
-              t.memberExpression(objTmp, callee.property, callee.computed),
-              objTmp,
-              argsExpr,
-            ]),
-          ])
-        )
-        declareTempBindings(path, [objTmp])
-        path.skip()
-      } else {
-        const argsExpr = buildConcatArgs(path.node.arguments as (t.Expression | t.SpreadElement)[])
-        path.replaceWith(
-          iteratorIntrinsic('Apply', [callee as t.Expression, t.unaryExpression('void', t.numericLiteral(0)), argsExpr])
-        )
-        path.skip()
-      }
-    },
-
-    NewExpression(path) {
-      if (!path.node.arguments.some(arg => t.isSpreadElement(arg))) return
-      const argsExpr = buildConcatArgs(path.node.arguments as (t.Expression | t.SpreadElement)[])
-      path.replaceWith(
-        iteratorIntrinsic('Construct', [path.node.callee as t.Expression, argsExpr])
-      )
       path.skip()
-    },
+    } },
 
-    ArrayExpression(path) {
+    NewExpression: { exit(path) {
+      if (!path.node.arguments.some(arg => t.isSpreadElement(arg))) return
+      const args = buildConcatArgs(path.node.arguments as CallArgs)
+      path.replaceWith(atSource(iteratorIntrinsic('Construct', [path.node.callee as t.Expression, args]), path.node))
+      path.skip()
+    } },
+
+    ArrayExpression: { exit(path) {
       if (!path.node.elements.some(el => t.isSpreadElement(el))) return
-      const result = buildConcatArgs(path.node.elements as (t.Expression | t.SpreadElement)[])
-      path.replaceWith(result)
+      path.replaceWith(atSource(buildConcatArgs(path.node.elements as CallArgs), path.node))
       path.skip()
-    },
+    } },
 
     ObjectExpression: { exit(path) {
       // Normalize every nonempty source literal, including data-only literals:
       // assignment cannot implement __proto__ and own-property definitions.
       if (path.node.properties.length === 0) return
-      path.replaceWith(buildObjectLiteralSequence(path, path.node.properties, nextId))
+      path.replaceWith(atSource(buildObjectLiteralSequence(path, path.node.properties, nextId), path.node))
       path.skip()
     } },
 
-    OptionalMemberExpression(path) {
-      if (!isOptionalChainRoot(path)) return
-      path.replaceWith(desugarOptionalChain(path, nextId))
+    'OptionalMemberExpression|OptionalCallExpression': { exit(path) {
+      if (isChainContinuation(path)) return
+      path.replaceWith(desugarOptionalChain(path, path.node as ChainNode, nextId))
       path.skip()
-    },
+    } },
 
-    OptionalCallExpression(path) {
-      if (!isOptionalChainRoot(path)) return
-      path.replaceWith(desugarOptionalChain(path, nextId))
+    UnaryExpression: { exit(path) {
+      if (path.node.operator !== 'delete' || !isChain(path.node.argument)) return
+      path.replaceWith(desugarOptionalChain(path, path.node.argument, nextId, 'delete'))
       path.skip()
-    },
+    } },
 
     ForOfStatement(path) {
       if (!path.node.await) {
@@ -1832,90 +1441,50 @@ export function normalizeAst(file: t.File): t.File {
         replacementPath.replaceWithMultiple(replacement)
         return
       }
-      const iterTmp = t.identifier(nextId())
-      const resultTmp = t.identifier(nextId())
-      const isAwait = (path.node as any).await
+      const iterator = t.identifier(nextId())
+      const value = t.identifier(nextId())
+      const error = t.identifier(nextId())
+      const { left, right, body } = path.node
+      const head = evaluateInHeadTdz(left, right, nextId)
+      const binding = t.isVariableDeclaration(left)
+        ? t.variableDeclaration(left.kind, [t.variableDeclarator(left.declarations[0].id, value)])
+        : t.expressionStatement(t.assignmentExpression('=', left as t.LVal, value))
 
-      const iteratorMethod = isAwait
-        ? t.memberExpression(t.identifier('Symbol'), t.identifier('asyncIterator'))
-        : t.memberExpression(t.identifier('Symbol'), t.identifier('iterator'))
-
-      const head = evaluateInHeadTdz(path.node.left, path.node.right, nextId)
-      const iteratorExpr = t.callExpression(
-        t.memberExpression(head.value, iteratorMethod, true),
-        []
-      )
-
-      const nextCall: t.Expression = isAwait
-        ? t.awaitExpression(t.callExpression(t.memberExpression(iterTmp, t.identifier('next')), []))
-        : t.callExpression(t.memberExpression(iterTmp, t.identifier('next')), [])
-
-      let loopVarDecl: t.Statement
-      if (t.isVariableDeclaration(path.node.left)) {
-        const decl = path.node.left.declarations[0]
-        loopVarDecl = t.variableDeclaration(path.node.left.kind, [
-          t.variableDeclarator(decl.id, t.memberExpression(resultTmp, t.identifier('value')))
-        ])
-      } else {
-        loopVarDecl = t.expressionStatement(
-          t.assignmentExpression('=', path.node.left as t.LVal, t.memberExpression(resultTmp, t.identifier('value')))
-        )
+      // Fetch at the head, so even a labeled continue advances the iterator.
+      // The body keeps its own block, distinct from each iteration's bindings.
+      let loop: t.Statement = t.whileStatement(t.booleanLiteral(true), t.blockStatement([
+        t.variableDeclaration('var', [t.variableDeclarator(value, iteratorIntrinsic('AsyncIteratorStep', [
+          iterator, t.awaitExpression(iteratorIntrinsic('AsyncIteratorNext', [iterator])),
+        ]))]),
+        t.ifStatement(t.memberExpression(iterator, t.identifier('done')), t.breakStatement()),
+        binding,
+        body,
+      ]))
+      let replacementPath: typeof path | typeof path.parentPath = path
+      while (replacementPath.parentPath?.isLabeledStatement()) {
+        replacementPath = replacementPath.parentPath
+        loop = t.labeledStatement(t.cloneNode((replacementPath.node as t.LabeledStatement).label), loop)
       }
 
-      const bodyStatements = t.isBlockStatement(path.node.body)
-        ? [...path.node.body.body]
-        : [path.node.body]
-
-      const nextCallUpdate: t.Expression = isAwait
-        ? t.awaitExpression(t.callExpression(t.memberExpression(t.cloneNode(iterTmp), t.identifier('next')), []))
-        : t.callExpression(t.memberExpression(t.cloneNode(iterTmp), t.identifier('next')), [])
-
-      const whileBody = t.blockStatement([
-        loopVarDecl,
-        ...bodyStatements,
-        t.expressionStatement(t.assignmentExpression('=', t.cloneNode(resultTmp), nextCallUpdate))
-      ])
-
-      const whileStatement = t.whileStatement(
-        t.unaryExpression('!', t.memberExpression(resultTmp, t.identifier('done'))),
-        whileBody
-      )
-
-      // Build finally block: if (_step && !_step.done && typeof _iter.return === 'function') _iter.return()
-      const returnMethodCheck = t.binaryExpression('===',
-        t.unaryExpression('typeof', t.memberExpression(t.cloneNode(iterTmp), t.identifier('return'))),
-        t.stringLiteral('function')
-      )
-      const finallyGuard = t.logicalExpression('&&',
-        t.logicalExpression('&&',
-          t.cloneNode(resultTmp),
-          t.unaryExpression('!', t.memberExpression(t.cloneNode(resultTmp), t.identifier('done')))
-        ),
-        returnMethodCheck
-      )
-      const returnCall: t.Expression = isAwait
-        ? t.awaitExpression(t.callExpression(t.memberExpression(t.cloneNode(iterTmp), t.identifier('return')), []))
-        : t.callExpression(t.memberExpression(t.cloneNode(iterTmp), t.identifier('return')), [])
-      const finallyBlock = t.blockStatement([
-        t.ifStatement(finallyGuard, t.blockStatement([
-          t.expressionStatement(returnCall)
+      // Do not add an await on normal exhaustion or a missing async return.
+      // Mark the iterator closed before calling return, including when it
+      // throws. A pending body error takes precedence over any cleanup error.
+      const close = () => t.ifStatement(
+        iteratorIntrinsic('AsyncIteratorClose', [iterator]),
+        t.expressionStatement(iteratorIntrinsic('AsyncIteratorClosed', [
+          t.awaitExpression(t.memberExpression(iterator, t.identifier('closeResult'))),
         ]))
-      ])
-
-      const tryFinally = t.tryStatement(
-        t.blockStatement([whileStatement]),
-        null,
-        finallyBlock
       )
-
-      const replacement: t.Statement[] = [
+      replacementPath.replaceWithMultiple([
         ...head.prelude,
-        t.variableDeclaration('var', [t.variableDeclarator(iterTmp, iteratorExpr)]),
-        t.variableDeclaration('var', [t.variableDeclarator(resultTmp, nextCall)]),
-        tryFinally,
-      ]
-
-      path.replaceWithMultiple(replacement)
+        t.variableDeclaration('var', [t.variableDeclarator(iterator, iteratorIntrinsic('AsyncIteratorStart', [head.value]))]),
+        t.tryStatement(t.blockStatement([loop]),
+          t.catchClause(error, t.blockStatement([
+            t.tryStatement(t.blockStatement([close()]), null, t.blockStatement([t.throwStatement(error)])),
+          ])),
+          t.blockStatement([close()])
+        ),
+      ])
     },
 
     ForInStatement(path) {
@@ -1961,117 +1530,36 @@ export function normalizeAst(file: t.File): t.File {
   // Normalize arrows and catch clause bindings after class lexical evaluation.
   const arrowCaptures = new WeakMap<t.Node, { thisId?: t.Identifier; newTargetId?: t.Identifier }>()
 
-  const skipNonArrowVisitors = {
-    FunctionDeclaration(p: any) { p.skip() },
-    FunctionExpression(p: any) { p.skip() },
-    ObjectMethod(p: any) { p.skip() },
-    ClassMethod(p: any) { p.skip() },
+  function captureLexical(path: NodePath<t.ThisExpression | t.MetaProperty>, kind: 'thisId' | 'newTargetId') {
+    if (!path.getFunctionParent()?.isArrowFunctionExpression()) return
+    // Inner arrows are still arrows when their references are visited. Walk
+    // through the entire chain to the first real receiver/constructor frame.
+    const owner = path.findParent(parent => parent.isProgram() || parent.isFunction() && !parent.isArrowFunctionExpression())
+    if (!owner) return
+    const body = owner.isProgram() ? owner.node.body : (owner.node as t.FunctionExpression).body.body
+    const captures = arrowCaptures.get(owner.node) ?? {}
+    if (!captures[kind]) {
+      captures[kind] = t.identifier(nextId())
+      arrowCaptures.set(owner.node, captures)
+      body.unshift(t.variableDeclaration('var', [t.variableDeclarator(t.cloneNode(captures[kind]), t.cloneNode(path.node))]))
+    }
+    path.replaceWith(atSource(t.cloneNode(captures[kind]), path.node))
   }
 
   traverse(file, {
-    ArrowFunctionExpression(path) {
-      const { node } = path
-
-      // Capture this/new.target values; arguments resolves through its live
-      // lexical binding in lowering, including later assignments to that binding.
-      let usesThis = false
-      let usesNewTarget = false
-      path.traverse({
-        ...skipNonArrowVisitors,
-        // Skip nested arrows — they will be processed separately and will
-        // capture from their own enclosing scope
-        ArrowFunctionExpression(p: any) { p.skip() },
-        ThisExpression() { usesThis = true },
-        MetaProperty(innerPath: any) {
-          if (innerPath.node.meta.name === 'new' && innerPath.node.property.name === 'target') {
-            usesNewTarget = true
-          }
-        },
-      })
-
-      if (usesThis || usesNewTarget) {
-        const enclosing = path.findParent((p: any) =>
-          p.isFunctionDeclaration() || p.isFunctionExpression() || p.isProgram()
-        )
-
-        if (enclosing) {
-          const enclosingNode = enclosing.node
-          let captures = arrowCaptures.get(enclosingNode)
-          if (!captures) {
-            captures = {}
-            arrowCaptures.set(enclosingNode, captures)
-          }
-
-          const getBody = (n: t.Node): t.Statement[] => {
-            if (t.isProgram(n)) return n.body as t.Statement[]
-            return (n as any).body.body
-          }
-
-          if (usesThis && !captures.thisId) {
-            captures.thisId = t.identifier(nextId())
-            getBody(enclosingNode).unshift(
-              t.variableDeclaration('var', [
-                t.variableDeclarator(t.cloneNode(captures.thisId, true), t.thisExpression())
-              ])
-            )
-          }
-
-          if (usesNewTarget && !captures.newTargetId) {
-            captures.newTargetId = t.identifier(nextId())
-            getBody(enclosingNode).unshift(
-              t.variableDeclaration('var', [
-                t.variableDeclarator(
-                  t.cloneNode(captures.newTargetId, true),
-                  t.metaProperty(t.identifier('new'), t.identifier('target'))
-                )
-              ])
-            )
-          }
-
-          // Replace this/arguments/new.target references in the arrow body
-          if (usesThis && captures.thisId) {
-            path.traverse({
-              ...skipNonArrowVisitors,
-              ArrowFunctionExpression(p: any) { p.skip() },
-              ThisExpression(innerPath: any) {
-                innerPath.replaceWith(t.cloneNode(captures!.thisId!, true))
-              },
-            })
-          }
-
-          if (usesNewTarget && captures.newTargetId) {
-            path.traverse({
-              ...skipNonArrowVisitors,
-              ArrowFunctionExpression(p: any) { p.skip() },
-              MetaProperty(innerPath: any) {
-                if (innerPath.node.meta.name === 'new' && innerPath.node.property.name === 'target') {
-                  innerPath.replaceWith(t.cloneNode(captures!.newTargetId!, true))
-                }
-              },
-            })
-          }
-        }
-      }
-
-      // Convert arrow → FunctionExpression
-      const body = t.isBlockStatement(node.body)
-        ? node.body
-        : t.blockStatement([t.returnStatement(node.body as t.Expression)])
-
-      path.replaceWith(
-        t.functionExpression(
-          null,
-          node.params as any,
-          body,
-          false,
-          node.async
-        )
-      )
-
-      const newNode = path.node as unknown as t.FunctionExpression
-      newNode.extra = { ...node.extra, scriptVmMethod: true, scriptVmArrow: true }
-
+    ThisExpression(path) { captureLexical(path, 'thisId') },
+    MetaProperty(path) {
+      if (path.node.meta.name === 'new' && path.node.property.name === 'target') captureLexical(path, 'newTargetId')
     },
+    ArrowFunctionExpression: { exit(path) {
+      const { node } = path
+      // The VM resolves arguments through the live lexical binding. A concise
+      // method wrapper also keeps the converted arrow non-constructable.
+      const fn = t.functionExpression(null, node.params, node.body as t.BlockStatement, false, node.async)
+      fn.extra = { ...node.extra, scriptVmMethod: true, scriptVmArrow: true }
+      path.replaceWith(atSource(fn, node))
+      path.skip()
+    } },
     CatchClause(path) {
       if (path.node.param && t.isIdentifier(path.node.param)) {
         const name = path.node.param.name
@@ -2094,5 +1582,35 @@ export function normalizeAst(file: t.File): t.File {
   })
 
   desugarWithStatements(file, nextId, name => sourceNames.get(name) ?? (userNames.has(name) ? name : undefined))
+  validateNormalizedSyntax(file, filename)
   return file
+}
+
+/** Check original inputs before bundling or a loop/pattern rewrite moves the
+ * declaration. A plain lexical binding would silently omit disposal. */
+export function validateResourceDeclarations(file: t.File, filename?: string): void {
+  t.traverseFast(file, node => {
+    if (t.isVariableDeclaration(node) && (node.kind === 'using' || node.kind === 'await using')) {
+      unsupportedSyntax(node, node.kind + ' declaration', filename)
+    }
+  })
+}
+
+/** Fail before IR generation if a source subtree missed a normalization pass. */
+export function validateNormalizedSyntax(file: t.File, filename?: string): void {
+  t.traverseFast(file, node => {
+    if (!isChain(node) && !t.isSpreadElement(node) && !t.isRestElement(node)
+      && !t.isArrayPattern(node) && !t.isObjectPattern(node) && !t.isBigIntLiteral(node)
+      && !t.isTaggedTemplateExpression(node) && !t.isArrowFunctionExpression(node)
+      && !t.isForOfStatement(node) && !t.isForInStatement(node)) return
+    unsupportedSyntax(node, node.type, filename)
+  })
+}
+
+function unsupportedSyntax(node: t.Node, feature: string, filename?: string): never {
+  const start = node.loc?.start
+  throw new CompileError(`Unable to normalize ${feature} before bytecode generation`, {
+    code: 'UNSUPPORTED_FEATURE', stage: 'normalize', filename, line: start?.line,
+    column: start ? start.column + 1 : undefined,
+  })
 }
