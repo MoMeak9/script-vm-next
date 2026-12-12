@@ -107,12 +107,34 @@ function selectionPaths(args) {
   return paths
 }
 
+/**
+ * A shrunken or mislabeled selection must fail instead of reporting a
+ * trivially green run. Focused local reruns (`--path`) are exempt because the
+ * report records their filter, and release correspondence rejects filtered
+ * reports separately.
+ */
+export function assertDenominators(manifest, jobs, pathFilters = []) {
+  const expected = manifest.selection?.expected
+  if (pathFilters.length || !expected) return
+  for (const entry of ['script', 'async-script']) {
+    const counts = expected[entry]
+    if (!counts) continue
+    const selected = jobs.filter(job => job.entry === entry)
+    const files = new Set(selected.map(job => job.path)).size
+    if (files !== counts.files || selected.length !== counts.variants) {
+      throw new Error(`Stale Test262 denominator for ${entry}: the manifest records ${counts.files} files / ${counts.variants} variants, but the selection has ${files} / ${selected.length}. Regenerate or review the pinned corpus.`)
+    }
+  }
+}
+
 async function main() {
   const root = fileURLToPath(new URL('../../vendor/test262/', import.meta.url))
   const args = process.argv.slice(2)
   const runtimes = runtimeModes(args.filter(arg => arg.startsWith('--runtime=')))
   const pathFilters = selectionPaths(args)
   const { manifest, jobs } = loadCorpus(root, { pathFilters })
+  assertDenominators(manifest, jobs, pathFilters)
+  const entryPoints = [...new Set(jobs.map(job => job.entry))].sort()
   // One worker per spare CPU keeps the full selection within CI time limits.
   // Each script still has a one-second execution limit; the wall-clock deadline
   // only absorbs scheduling and garbage-collection pauses on busy CI runners.
@@ -127,7 +149,8 @@ async function main() {
     environment: executionEnvironment(),
     selection: manifest.selection ?? null,
     execution: {
-      entryPoints: ['script', 'async-script'],
+      entryPoints,
+      runtimes,
       filter: pathFilters,
       timeouts: { perScriptMs: 1000, perVariantMs: 30000 },
     },

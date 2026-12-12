@@ -21,7 +21,20 @@
       "notModule": 9,
       "moduleFlag": 43
     },
-    "pendingSemanticFixes": []
+    "pendingSemanticFixes": [],
+    "expected": {
+      "script": {
+        "files": 10854,
+        "variants": 20463
+      },
+      "async-script": {
+        "files": 4254,
+        "variants": 8376
+      },
+      "module": {
+        "cases": 289
+      }
+    }
   },
   "files": [
     {

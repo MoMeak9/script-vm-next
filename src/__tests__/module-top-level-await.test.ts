@@ -177,6 +177,22 @@ describe('file API top-level await', () => {
 })
 
 describe('file API import attributes', () => {
+  it('treats await in computed method keys as module-level', () => {
+    const { native, vm } = differential({
+      'virtual.mjs': [
+        "const key = await Promise.resolve('a');",
+        "export class C { [key]() { return 'c'; } }",
+        "export const o = { [await Promise.resolve('m')]() { return 'o'; } };",
+        'export const value = [key, Object.getOwnPropertyNames(C.prototype), Object.getOwnPropertyNames(o)];',
+      ].join('\n'),
+      'main.mjs': "import { C, o, value } from './virtual.mjs';\nconsole.log(JSON.stringify([new C().a(), o.m(), value]));\n",
+    }, ['virtual.mjs'])
+    expect(native).toEqual({
+      status: 0, stdout: '["c","o",["a",["constructor","a"],["m"]]]', error: null,
+    })
+    expect(vm).toEqual(native)
+  })
+
   it('inlines JSON modules with own __proto__ keys and live default exports', () => {
     const { native, vm } = differential({
       'data.json': '{"x":42,"nested":{"__proto__":{"polluted":true}}}',
@@ -188,6 +204,18 @@ describe('file API import attributes', () => {
       'main.mjs': "import { out, forwarded } from './virtual.mjs';\n" + print('[out, forwarded.x, forwarded.nested.__proto__.polluted]'),
     }, ['virtual.mjs'])
     expect(native).toEqual({ status: 0, stdout: '[[42,true,true],42,true]', error: null })
+    expect(vm).toEqual(native)
+  })
+
+  it('preserves non-finite numbers from an inlined JSON module', () => {
+    const { native, vm } = differential({
+      'data.json': '{"max":1e400,"min":-1e400,"zero":-0,"list":[1e400,-1e400]}',
+      'main.mjs': [
+        "import data from './data.json' with { type: 'json' };",
+        "console.log([String(data.max), String(data.min), Object.is(data.zero, -0), data.list.map(String).join('|')].join(','));",
+      ].join('\n'),
+    }, ['main.mjs'])
+    expect(native).toEqual({ status: 0, stdout: 'Infinity,-Infinity,true,Infinity|-Infinity', error: null })
     expect(vm).toEqual(native)
   })
 

@@ -305,6 +305,21 @@ describe('compileModule', () => {
     expect(output.code).toMatch(/from "\.\/d\.json" with \{ "type": "json" \}/)
   })
 
+  it('accepts module-level await in computed method keys', () => {
+    const { native, vm } = differential({
+      'virtual.mjs': [
+        "export class C { [await Promise.resolve('a')]() { return 'c'; } }",
+        "export const o = { [await Promise.resolve('m')]() { return 'o'; } };",
+        'export const value = [Object.getOwnPropertyNames(C.prototype), Object.getOwnPropertyNames(o)];',
+      ].join('\n'),
+      'main.mjs': "import { C, o, value } from './virtual.mjs';\n" + print('[new C().a(), o.m(), value]'),
+    }, ['virtual.mjs'])
+    expect(native).toEqual({
+      status: 0, stdout: '["c","o",[["constructor","a"],["m"]]]', error: null,
+    })
+    expect(vm).toEqual(native)
+  })
+
   it('reports unsupported import attributes at their source position', () => {
     let error: CompileError | undefined
     try {

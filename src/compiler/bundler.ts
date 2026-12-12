@@ -311,6 +311,10 @@ function jsonLiteral(value: unknown): string {
   if (typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value)
   if (typeof value === 'number') {
     if (Object.is(value, -0)) return '-0'
+    // JSON.parse turns an overflowing literal such as 1e400 into Infinity.
+    if (value === Infinity) return '(1/0)'
+    if (value === -Infinity) return '(-1/0)'
+    if (Number.isNaN(value)) return '(0/0)'
     return JSON.stringify(value)
   }
   if (Array.isArray(value)) return `[${value.map(jsonLiteral).join(', ')}]`
@@ -1424,15 +1428,7 @@ export function bundleModuleSource(
   const ast = parseModule(source)
   validateResourceDeclarations(ast, filename)
   if (target) assertRegExpTarget(ast, target, filename)
-  let asyncModule = false
-  traverse(ast, {
-    AwaitExpression(p) {
-      if (!p.getFunctionParent()) asyncModule = true
-    },
-    ForOfStatement(p) {
-      if (p.node.await && !p.getFunctionParent()) asyncModule = true
-    },
-  })
+  const asyncModule = Boolean(findTopLevelAwait(ast))
   const imports = new Map<string, ResolvedImport>()
   const attributesBySpecifier = new Map<string, ImportAttributes | undefined>()
   for (const node of ast.program.body) {

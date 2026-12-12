@@ -308,11 +308,17 @@ async function main() {
   }
 
   // Release correspondence: when required, the committed gate reports must
-  // name this compiler version and pass with no failures or skips.
+  // name this compiler version and revision, cover the full promised selection,
+  // and pass with no failures or skips.
   let gates = null
   const gatePaths = {
     test262: join(repository, 'artifacts', 'test262', 'report.json'),
     modules: join(repository, 'artifacts', 'test262', 'module-report.json'),
+  }
+  let vendorRevision = null
+  const vendorManifest = join(repository, 'vendor', 'test262', 'manifest.json')
+  if (existsSync(vendorManifest)) {
+    vendorRevision = JSON.parse(readFileSync(vendorManifest, 'utf8')).revision ?? null
   }
   if (Object.values(gatePaths).some(path => existsSync(path))) {
     gates = {}
@@ -322,26 +328,72 @@ async function main() {
         continue
       }
       const report = JSON.parse(readFileSync(path, 'utf8'))
+      const summary = report.summary ?? {}
       gates[name] = {
         present: true,
         compiler: report.environment?.compiler ?? null,
         revision: report.revision ?? null,
         node: report.environment?.node ?? null,
-        failures: report.summary?.failed ?? null,
-        skipped: report.summary?.skipped ?? null,
-        timedOut: report.summary?.timedOut ?? null,
+        entryPoints: report.execution?.entryPoints ?? null,
+        modes: report.execution?.modes ?? null,
+        runtimes: report.execution?.runtimes ?? null,
+        filter: report.execution?.filter ?? null,
+        cases: report.execution?.cases ?? null,
+        graphExcluded: report.graphExclusions?.length ?? null,
+        expected: report.selection?.expected ?? null,
+        files: summary.files ?? null,
+        variants: summary.variants ?? null,
+        evaluations: summary.evaluations ?? null,
+        failures: summary.failed ?? null,
+        skipped: summary.skipped ?? null,
+        timedOut: summary.timedOut ?? null,
       }
     }
   }
   if (options.requireGates) {
     if (!gates) throw new Error('Required Test262 gate reports are missing')
+    const includesAll = (values, required) => Array.isArray(values) && required.every(value => values.includes(value))
     for (const [name, gate] of Object.entries(gates)) {
       if (!gate.present) throw new Error(`Required ${name} gate report is missing`)
       if (gate.compiler !== packageManifest.version) {
         throw new Error(`${name} gate report is for compiler ${gate.compiler}, expected ${packageManifest.version}`)
       }
+      if (gate.revision !== vendorRevision) {
+        throw new Error(`${name} gate report is for revision ${gate.revision}, expected ${vendorRevision}`)
+      }
+      if (!Array.isArray(gate.filter) || gate.filter.length) {
+        throw new Error(`${name} gate report is a focused rerun: ${JSON.stringify(gate.filter)}`)
+      }
       if (gate.failures !== 0 || gate.skipped !== 0 || gate.timedOut !== 0) {
         throw new Error(`${name} gate report is not green: ${JSON.stringify(gate)}`)
+      }
+      if (name === 'test262') {
+        if (!includesAll(gate.entryPoints, ['script', 'async-script'])) {
+          throw new Error(`test262 gate report did not run both script entries: ${JSON.stringify(gate.entryPoints)}`)
+        }
+        if (!includesAll(gate.runtimes, ['auto', 'full'])) {
+          throw new Error(`test262 gate report did not run both runtimes: ${JSON.stringify(gate.runtimes)}`)
+        }
+        const expected = gate.expected
+        const files = (expected?.script?.files ?? 0) + (expected?.['async-script']?.files ?? 0)
+        // The recorded denominators are per runtime; the summary counts every
+        // execution, so it must match the denominators times the runtimes run.
+        const variants = ((expected?.script?.variants ?? 0) + (expected?.['async-script']?.variants ?? 0)) * gate.runtimes.length
+        if (!files || gate.files !== files || gate.variants !== variants) {
+          throw new Error(`test262 gate report does not match its recorded denominators: ${gate.files}/${gate.variants} vs ${files}/${variants}`)
+        }
+      } else if (name === 'modules') {
+        if (!includesAll(gate.modes, ['native', 'bundled', 'mixed', 'graph'])) {
+          throw new Error(`module gate report did not run every mode: ${JSON.stringify(gate.modes)}`)
+        }
+        if (!includesAll(gate.runtimes, ['auto', 'full'])) {
+          throw new Error(`module gate report did not run both runtimes: ${JSON.stringify(gate.runtimes)}`)
+        }
+        const cases = gate.expected?.module?.cases ?? 0
+        const evaluations = cases * 7 - (gate.graphExcluded ?? 0) * 2
+        if (!cases || gate.cases !== cases || gate.evaluations !== evaluations) {
+          throw new Error(`module gate report does not match its recorded denominators: ${gate.cases}/${gate.evaluations} vs ${cases}/${evaluations}`)
+        }
       }
     }
   }
@@ -387,6 +439,10 @@ async function main() {
       cpu: cpus()[0]?.model ?? 'unknown',
       cores: cpus().length,
       totalMemoryBytes: totalmem(),
+      toolchain: {
+        babel: BABEL,
+        bundlers: options.bundlers ? { ...HOSTS } : null,
+      },
     },
     package: {
       name: packageManifest.name,
@@ -429,7 +485,12 @@ async function main() {
       minification: { passed: true, file: driver.file.minified.file },
       cacheInvalidation: { passed: Boolean(browser), detail: 'versioned module URL executed after a fresh navigation' },
       hmr,
-      relocation: { passed: true, detail: 'file API output executed from a directory outside the source tree; browser pages served under /deploy/v1 and /deploy/v2' },
+      relocation: {
+        passed: true,
+        detail: browser
+          ? 'file API output executed from a directory outside the source tree; browser pages served under /deploy/v1 and /deploy/v2'
+          : 'file API output executed from a directory outside the source tree',
+      },
       csp: { passed: Boolean(browser), policy: CSP },
       sourceMaps: {
         passed: true,

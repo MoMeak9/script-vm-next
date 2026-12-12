@@ -1058,13 +1058,20 @@ function isStrictCode(path: NodePath): boolean {
 
 /** The nearest non-arrow function owns `arguments`; arrows read it lexically.
  * Arrow normalization runs before `with` desugaring, so its function
- * expressions carry `scriptVmArrow` and must be traversed like arrows. */
+ * expressions carry `scriptVmArrow` and must be traversed like arrows.
+ * A computed method key evaluates in the enclosing scope, so the method that
+ * carries it does not own an `arguments` reference inside the key. */
 function nearestNonArrowFunction(path: NodePath): NodePath<t.Function> | null {
-  let current = path.getFunctionParent()
-  while (current && (current.isArrowFunctionExpression() || current.node.extra?.scriptVmArrow)) {
-    current = current.getFunctionParent()
+  let current: NodePath = path
+  while (current.parentPath) {
+    const parent = current.parentPath
+    if (parent.isFunction()) {
+      const arrow = parent.isArrowFunctionExpression() || parent.node.extra?.scriptVmArrow
+      if (!arrow && current.key !== 'key') return parent as NodePath<t.Function>
+    }
+    current = parent
   }
-  return current as NodePath<t.Function> | null
+  return null
 }
 
 /** Whether `arguments` at `path` resolves to a function declared inside the
@@ -1620,6 +1627,19 @@ export function normalizeAst(file: t.File, filename?: string, relativeImportMark
   return file
 }
 
+/** Whether a position evaluates inside a function body. Babel's
+ * `getFunctionParent()` also reports the method that owns a computed key, but a
+ * computed key runs in the enclosing scope, so it is not a function boundary. */
+export function isInsideFunctionBody(path: NodePath): boolean {
+  let current: NodePath = path
+  while (current.parentPath) {
+    const parent = current.parentPath
+    if (parent.isFunction() && current.key !== 'key') return true
+    current = parent
+  }
+  return false
+}
+
 /** One-based location of the first module-level await, including for-await. */
 export function findTopLevelAwait(file: t.File): { line: number; column: number } | undefined {
   let found: { line: number; column: number } | undefined
@@ -1630,12 +1650,12 @@ export function findTopLevelAwait(file: t.File): { line: number; column: number 
   }
   traverse(file, {
     AwaitExpression(path) {
-      if (path.getFunctionParent()) return
+      if (isInsideFunctionBody(path)) return
       record(path.node)
       path.stop()
     },
     ForOfStatement(path) {
-      if (!path.node.await || path.getFunctionParent()) return
+      if (!path.node.await || isInsideFunctionBody(path)) return
       record(path.node)
       path.stop()
     },
@@ -1677,7 +1697,12 @@ export function liftModuleInstanceAwait(file: t.File, instanceIdentifier: string
   if (!factory.node.generator) throw new Error('Module factory is not a generator')
   if (!factory.node.async) return
   factory.traverse({
-    Function(inner) { inner.skip() },
+    // Nested function bodies are separate await boundaries, but a computed
+    // key evaluates in the factory and must still be lifted.
+    Function(inner) {
+      for (const param of inner.get('params')) (param as NodePath).skip()
+      inner.get('body').skip()
+    },
     AwaitExpression(path) {
       path.replaceWith(t.yieldExpression(t.callExpression(
         t.memberExpression(t.identifier(bridgeIdentifier), t.identifier('await')),

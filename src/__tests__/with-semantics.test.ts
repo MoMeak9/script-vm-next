@@ -141,6 +141,21 @@ describe('with statement identifier resolution', () => {
     `)
   })
 
+  it('resolves arguments in a computed method key through the with object', () => {
+    expectEquivalent(`
+      function f(a) {
+        var object = { arguments: function () { return this === object ? 'own' : 'lost' } };
+        var C, m;
+        with (object) {
+          C = class { [arguments(...[])]() {} };
+          m = { [arguments?.()]() {} };
+        }
+        globalThis.__result = [Object.getOwnPropertyNames(C.prototype), Object.getOwnPropertyNames(m)];
+      }
+      globalThis.__result = f(7);
+    `)
+  })
+
   it('keeps arguments of functions declared inside the with body their own', () => {
     expectEquivalent(`
       function f(a) {

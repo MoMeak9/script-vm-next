@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { readMetadata, variants } from './test262/metadata.mjs'
 import { executeAsyncVariant, executeVariant } from './test262/execute.mjs'
 import { runJobs } from './test262/pool.mjs'
-import { failureTaxonomy, loadCorpus, runtimeModes, summarize } from './test262/run.mjs'
+import { assertDenominators, failureTaxonomy, loadCorpus, runtimeModes, summarize } from './test262/run.mjs'
 import { buildAuditReport, classifyDependency, collectAuditJobs, parseAuditArgs, selectAuditCase } from './test262/audit.mjs'
 
 const metadata = (body = '') => readMetadata(`/*---\n${body}\n---*/\n`)
@@ -415,6 +415,12 @@ test('module gate judges compile-time and link-time negatives per entry mode', a
   assert.equal(judge(parse, 'mixed', { compileError: parseError }).status, 'pass')
   assert.equal(judge(parse, 'graph', { compileError: parseError }).status, 'pass')
   assert.equal(judge(parse, 'mixed', { outcome: { ok: true } }).status, 'fail')
+  // Compiled modes must reject a parse negative themselves; a host-time
+  // SyntaxError from the emitted module does not satisfy the gate.
+  assert.equal(judge(parse, 'mixed', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'fail')
+  assert.equal(judge(parse, 'bundled', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'fail')
+  assert.equal(judge(parse, 'graph', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'fail')
+  assert.equal(judge(parse, 'native', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'pass')
   const resolution = metadata('flags: [module]\nnegative:\n  phase: resolution\n  type: SyntaxError')
   assert.equal(judge(resolution, 'mixed', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'pass')
   assert.equal(judge(resolution, 'bundled', { outcome: { ok: false, name: 'SyntaxError' } }).status, 'fail')
@@ -426,6 +432,30 @@ test('module gate judges compile-time and link-time negatives per entry mode', a
   const options = parseModuleGateArgs(['--mode=mixed', '--runtime=auto', '--path=module-code/a.js', '--workers=2'])
   assert.deepEqual([options.modes, options.runtimes, options.paths, options.workers], [['mixed'], ['auto'], ['module-code/a.js'], 2])
   assert.throws(() => parseModuleGateArgs(['--mode=unknown']), /Unknown/)
+  for (const args of [
+    ['--mode=mixed', '--mode=graph'],
+    ['--runtime=auto', '--runtime=full'],
+    ['--workers=2', '--workers=3'],
+  ]) assert.throws(() => parseModuleGateArgs(args), /Duplicate argument/)
+  assert.deepEqual(parseModuleGateArgs(['--path=a', '--path=b']).paths, ['a', 'b'])
+})
+
+test('fails a shrunken selection but exempts focused reruns', () => {
+  const jobs = [
+    { path: 'test/a.js', entry: 'script' },
+    { path: 'test/a.js', entry: 'script' },
+  ]
+  const manifest = {
+    selection: {
+      expected: {
+        script: { files: 1, variants: 2 },
+        'async-script': { files: 1, variants: 1 },
+      },
+    },
+  }
+  assert.throws(() => assertDenominators(manifest, jobs), /Stale Test262 denominator for async-script/)
+  assert.doesNotThrow(() => assertDenominators(manifest, jobs, ['a.js']))
+  assert.doesNotThrow(() => assertDenominators({ selection: {} }, jobs))
 })
 
 test('module gate resolves relative fixtures and reports the pinned native exclusions', async () => {

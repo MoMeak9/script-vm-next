@@ -60,7 +60,7 @@ The file API leaves a literal dynamic import to the host loader, so its lazy chu
 | Behavior | Check |
 | --- | --- |
 | Default selection | Auto runtime assembly unless `runtime: 'full'` is requested; both execute the same result. |
-| Business-code protection | No output contains a verbatim business function body or an absolute source path; every named business function is present in bytecode metadata. |
+| Business-code protection | No emitted program contains a verbatim business function body or an absolute source path. Requested source maps intentionally embed the original sources for debugging, so the check covers the program, not the optional map. |
 | Explicit direct-only mode | Proposed in issue #68, not public in this release; the report records that the option is currently ignored and lists the gap instead of claiming support. |
 | Minification | The file-API output is minified with esbuild and still matches the native result. |
 | Deployment target | ES2020, ES2022 and ES2025 targets execute; the app's minimum is ES2020 because it keeps async functions and a literal dynamic import. A lower target fails closed with `UNSUPPORTED_FEATURE`. |
@@ -73,7 +73,7 @@ The file API leaves a literal dynamic import to the host loader, so its lazy chu
 
 ## Metrics and budgets
 
-Every metric records its sample count, all samples, minimum, median, p90 and maximum. Cold start and hot execution use fresh Node processes; hot execution imports once and times repeated synchronous `compute()` calls inside one process. Peak RSS comes from `process.resourceUsage().maxRSS`. The report records the Node/V8 version, OS, CPU model, core count and total memory, plus each browser's reported version and each host's pinned version, so measurements are attributable.
+Compile, cold-start and hot-execution metrics record their sample count, all samples, minimum, median, p90 and maximum; size and memory metrics are single measurements. Cold start and hot execution use fresh Node processes; hot execution imports once and times repeated synchronous `compute()` calls inside one process. Peak RSS comes from `process.resourceUsage().maxRSS`. The report records the Node/V8 version, OS, CPU model, core count and total memory, plus each browser's reported version and each pinned bundler and Babel version, so measurements are attributable.
 
 | Metric | Budget |
 | --- | --- |
@@ -94,12 +94,12 @@ The budgets are regression ceilings for this representative project, chosen with
 
 ## Release correspondence
 
-The report names the compiler version and tarball hash. With `--require-gates`, the script also reads `artifacts/test262/report.json` and `artifacts/test262/module-report.json` and fails unless they name the same compiler version with zero failures, skips and timeouts. CI runs the script/async gate, the module gate and production acceptance in the same job, so the [READMEs](../README.md), [compatibility matrix](compatibility.md) and gate reports describe one release (`0.2.0-beta.1` at the time of writing).
+The report names the compiler version and tarball hash. With `--require-gates`, the script also reads `artifacts/test262/report.json` and `artifacts/test262/module-report.json` and fails unless they name the same compiler version and vendor revision, contain no path filter, cover both script entries and both runtimes (or all four module modes and both runtimes), match the manifest's recorded file/variant (or case/evaluation) denominators, and have zero failures, skips and timeouts. CI runs the script/async gate, the module gate and production acceptance in the same job, so the [READMEs](../README.md), [compatibility matrix](compatibility.md) and gate reports describe one release (`0.2.0-beta.1` at the time of writing).
 
 ## Limits
 
 - The fixture is repository-maintained; it is not verified external production adoption. External cases follow the [integration evidence rules](integrations.md).
 - Only the listed browser engines and host versions are checked; other versions may behave differently.
 - HMR is checked only with Vite, and only in Chromium via the dedicated regression.
-- Runtime exception stacks do not report original source positions; source maps cover bytecode instruction starts for debuggers and tooling. This is a documented compatibility boundary, not a passing claim.
+- Runtime exception stacks do not report original source positions; source maps cover bytecode instruction starts for debuggers and tooling and, when requested, intentionally embed the original sources. This is a documented compatibility boundary, not a passing claim.
 - Direct-only compilation (`syntax: 'vm-only'`) from issue #68 is not implemented; the default auto path still virtualizes every business function.

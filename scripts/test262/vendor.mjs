@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readMetadata } from './metadata.mjs'
+import { readMetadata, variants } from './metadata.mjs'
 
 // Regenerate vendor/test262 from a local checkout at the pinned revision. The
 // selection is explicit and deterministic: the existing ES2015 script baseline,
@@ -210,20 +211,37 @@ export function selectionFor(root, existingEntries) {
   return { paths, excluded }
 }
 
+/** Fail closed unless the checkout itself is at the pinned revision. File
+ * comparisons alone cannot detect a different revision that happens to leave
+ * every already-vendored file unchanged. */
+export function checkoutRevision(root) {
+  try {
+    return execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch (error) {
+    throw new Error(`Cannot verify the git revision of ${root}; vendor from a checkout at ${REVISION}.`, { cause: error })
+  }
+}
+
 function main() {
   const sourceArg = process.argv.slice(2).find(arg => arg.startsWith('--source='))
   if (!sourceArg) throw new Error('Usage: node scripts/test262/vendor.mjs --source=<pinned test262 checkout>')
   const root = resolve(sourceArg.slice('--source='.length))
   const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'))
   if (!existsSync(join(root, 'harness', 'sta.js'))) throw new Error(`Not a Test262 checkout: ${root}`)
-  if (manifest.revision !== REVISION) throw new Error(`Unexpected manifest revision: ${manifest.revision}`)
+  const revision = checkoutRevision(root)
+  if (revision !== REVISION) throw new Error(`Test262 checkout is at ${revision}, expected ${REVISION}.`)
+  // A committed manifest for another revision is a pin bump: every selected
+  // file is refreshed from the verified checkout instead of being refused.
+  const updating = manifest.revision !== REVISION
   const { paths, excluded } = selectionFor(root, manifest.files)
   for (const path of paths.keys()) {
     const source = sourcePath(root, path)
     if (!existsSync(source) || !statSync(source).isFile()) throw new Error(`Missing selected file: ${path}`)
     const target = join(VENDOR, ...path.split('/'))
     mkdirSync(dirname(target), { recursive: true })
-    if (!existsSync(target)) copyFileSync(source, target)
+    if (!existsSync(target) || updating) copyFileSync(source, target)
     else if (!readFileSync(target).equals(readFileSync(source))) throw new Error(`Vendored file differs from source revision: ${path}`)
   }
   const files = [...paths].sort(([a], [b]) => a.localeCompare(b)).map(([path, meta]) => ({
@@ -232,7 +250,23 @@ function main() {
     ...(meta.entry && meta.entry !== 'script' ? { entry: meta.entry } : {}),
     ...(meta.edition && meta.edition !== 2015 ? { edition: meta.edition } : {}),
   }))
+  // Recorded denominators let the runners fail when a selection shrinks without
+  // an explicit, reviewed regeneration of the pin.
+  const expected = {}
+  for (const file of files) {
+    const entry = file.entry ?? 'script'
+    if (entry === 'script' || entry === 'async-script') {
+      const metadata = readMetadata(readFileSync(join(VENDOR, ...file.path.split('/')), 'utf8'))
+      expected[entry] ??= { files: 0, variants: 0 }
+      expected[entry].files += 1
+      expected[entry].variants += variants(metadata).length
+    } else if (entry === 'module') {
+      expected.module ??= { cases: 0 }
+      expected.module.cases += 1
+    }
+  }
   delete manifest.pendingSemanticFixes
+  manifest.revision = REVISION
   manifest.selection = {
     groups: ['language', 'async-script', 'module'],
     notes: [
@@ -243,6 +277,7 @@ function main() {
     ],
     excluded,
     pendingSemanticFixes: [],
+    expected,
   }
   manifest.files = files
   writeFileSync(MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`)

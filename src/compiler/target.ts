@@ -286,11 +286,18 @@ function patternRequirements(pattern: string, flags: string): RegExpRequirement[
     if (char === '[') {
       // A conservative class scan: escaped brackets and an initial ] are
       // literal. Nested classes only occur with the v flag, already reported.
+      // Property escapes are valid inside a class and carry the same edition.
       index += 1
       if (pattern[index] === '^') index += 1
       if (pattern[index] === ']') index += 1
       while (index < pattern.length && pattern[index] !== ']') {
-        if (pattern[index] === '\\') index += 1
+        if (pattern[index] === '\\') {
+          if (unicode && (pattern[index + 1] === 'p' || pattern[index + 1] === 'P')
+            && pattern[index + 2] === '{') {
+            found.push({ edition: 2018, feature: 'Unicode property escapes' })
+          }
+          index += 1
+        }
         index += 1
       }
       continue
@@ -299,9 +306,9 @@ function patternRequirements(pattern: string, flags: string): RegExpRequirement[
     if (pattern[index + 2] === '<') {
       const next = pattern[index + 3]
       if (next === '=' || next === '!') found.push({ edition: 2018, feature: 'RegExp lookbehind assertions' })
-      else if (next && /[$_\p{ID_Start}]/u.test(next)) {
-        found.push({ edition: 2018, feature: 'RegExp named capture groups' })
-      }
+      // A group name may be written with unicode escapes, so any `(?<` that is
+      // not lookbehind opens a named capture group.
+      else if (next !== undefined) found.push({ edition: 2018, feature: 'RegExp named capture groups' })
       continue
     }
     if (/[ims-]/.test(pattern[index + 2] ?? '')) {

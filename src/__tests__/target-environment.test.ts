@@ -228,6 +228,16 @@ describe('target regular expression support', () => {
       .toContain('RegExp d flag (ES2022)')
     expect(compileFailure(() => compileSource('this.out = /\\p{Letter}/u', { target: 'es2017' })).message)
       .toContain('Unicode property escapes (ES2018)')
+    // Property escapes inside a character class are the same ES2018 feature.
+    expect(compileFailure(() => compileSource('this.out = /[\\p{L}]/u', { target: 'es2017' })).message)
+      .toContain('Unicode property escapes (ES2018)')
+    expect(compileFailure(() => compileSource('this.out = /[^\\p{L}0-9]/u', { target: 'es2015' })).message)
+      .toContain('Unicode property escapes (ES2018)')
+    // Group names may be written with unicode escapes.
+    expect(compileFailure(() => compileSource('this.out = /(?<\\u0061>b)/u', { target: 'es2017' })).message)
+      .toContain('RegExp named capture groups (ES2018)')
+    expect(() => compileSource('this.out = /[\\p{L}]/', { target: 'es2015' })).not.toThrow()
+    expect(() => compileSource('this.out = /[\\p{L}]/u', { target: 'es2018' })).not.toThrow()
     expect(compileFailure(() => compileSource('this.out = /a/s', { target: 'es2017' })).message)
       .toContain('RegExp s flag (ES2018)')
     expect(() => compileSource('this.out = /(?<=a)b/', { target: 'es2018' })).not.toThrow()

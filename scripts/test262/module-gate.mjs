@@ -96,6 +96,11 @@ export function judge(metadata, mode, { outcome, compileError } = {}) {
     if (mode === 'bundled' && negative.phase === 'resolution') {
       return { status: 'fail', detail: `Expected a compile-time resolution ${negative.type}; compilation succeeded` }
     }
+    // The compiled entries must reject parse/early negatives before output; a
+    // host-time SyntaxError from the emitted module does not satisfy the gate.
+    if (mode !== 'native' && ['parse', 'early'].includes(negative.phase)) {
+      return { status: 'fail', detail: `Expected a compile-time ${negative.phase} ${negative.type}; compilation succeeded` }
+    }
     if (outcome?.harness) return { status: 'fail', failure: 'harness', detail: `Harness failed: ${outcome.name}: ${outcome.message}` }
     if (outcome?.ok) return { status: 'fail', detail: `Expected ${negative.phase} ${negative.type}; module evaluated` }
     return outcome?.name === negative.type
@@ -163,8 +168,16 @@ async function evaluateCase({ root, path, metadata, workDir, modes, runtimes, tr
 
 export function parseModuleGateArgs(args) {
   const options = { modes: MODES, runtimes: ['auto', 'full'], paths: [], workers: Math.max(2, availableParallelism() - 1) }
+  const seen = new Set()
   for (const arg of args) {
     let match
+    const key = arg.split('=')[0]
+    // A repeated selection flag would silently run a different subset; --path
+    // may repeat because it selects the union of the listed paths.
+    if (['--mode', '--runtime', '--workers'].includes(key)) {
+      if (seen.has(key)) throw new Error(`Duplicate argument: ${key}`)
+      seen.add(key)
+    }
     if ((match = arg.match(/^--mode=(native|bundled|mixed|graph)$/))) options.modes = [match[1]]
     else if (arg === '--mode=all') options.modes = MODES
     else if ((match = arg.match(/^--runtime=(auto|full)$/))) options.runtimes = [match[1]]
@@ -204,6 +217,10 @@ async function main() {
   const root = fileURLToPath(new URL('../../vendor/test262/', import.meta.url))
   const options = parseModuleGateArgs(process.argv.slice(2))
   const { manifest, cases } = loadModuleCases(root, { pathFilters: options.paths })
+  const expectedCases = manifest.selection?.expected?.module?.cases
+  if (!options.paths.length && expectedCases && cases.length !== expectedCases) {
+    throw new Error(`Stale Test262 module denominator: the manifest records ${expectedCases} cases, but the selection has ${cases.length}. Regenerate or review the pinned corpus.`)
+  }
   const require = createRequire(import.meta.url)
   const { transform } = require('../../dist/cjs/index.js')
   const { compileModule } = require('../../dist/cjs/index.js')
@@ -236,7 +253,7 @@ async function main() {
     environment: executionEnvironment(),
     selection: manifest.selection ?? null,
     nativeExclusions: [...MODULE_NATIVE_EXCLUSIONS],
-    execution: { entryPoints: ['module'], modes: options.modes, runtimes: options.runtimes, filter: options.paths, timeoutMs: 10000 },
+    execution: { entryPoints: ['module'], cases: cases.length, modes: options.modes, runtimes: options.runtimes, filter: options.paths, timeoutMs: 10000 },
     graphExclusions: [...GRAPH_EXCLUSIONS],
     summary,
     modeSummaries,
