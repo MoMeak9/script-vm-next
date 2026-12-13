@@ -6,6 +6,8 @@ authority-id: reference.compatibility
 
 # JavaScript compatibility
 
+**English** · [简体中文](compatibility.zh-CN.md)
+
 This document records the compiler's current test coverage and known limitations. **ES6 means ES2015**; async functions, optional chaining, and private fields belong to later editions. A feature's presence in Babel's parser or in the compiler is not proof of runtime conformance.
 
 ## Reading the matrix

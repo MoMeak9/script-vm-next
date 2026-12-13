@@ -6,11 +6,19 @@ authority-id: reference.playground
 
 # Browser playground
 
-The playground is a static Vite/TypeScript application deployed by GitHub Actions to [GitHub Pages](https://momeak9.github.io/script-vm-next/). It uses the same source compiler as the npm `@momeak/script-vm-next/core` entry and displays the package version and source commit for traceability.
+**English** · [简体中文](playground.zh-CN.md)
+
+The playground is a static Vite/TypeScript application deployed by GitHub Actions to [GitHub Pages](https://momeak9.github.io/script-vm-next/en/). It uses the same source compiler as the npm `@momeak/script-vm-next/core` entry and displays the package version and source commit for traceability.
+
+## Choose a language
+
+Open the [English playground](https://script-vm-next.vercel.app/en/) or [简体中文](https://script-vm-next.vercel.app/). The same routes are available under the GitHub Pages base path. The header links work without JavaScript. Changing language in the same tab briefly transfers the selected example and any source edits via session storage. The destination removes the draft on read and compiles it without running it. Logs are cleared. If browser storage is unavailable, copy edits before switching. Compiler diagnostics and user output keep their original wording.
+
+Try the first example. Click **Run** and look for `hello, vm: 42`. Change the starting value from `40` to `8`, choose **Compile** (or press ⌘/Ctrl + Enter), then **Run**. The result should now read `hello, vm: 10`. **Reset** restores the selected example and discards edits.
 
 ## Use it
 
-Choose an example or enter a standalone script, compile it, inspect the output, then run the generated program. The ES6 compatibility example demonstrates automatic iterable destructuring, default-parameter scope, class static inheritance, and template-object reuse and freezing; no source rewrites or extra build configuration are required. Console output appears below the editor. You can stop a run, restore the example, copy the generated code, or download it. Compile diagnostics include the error code and source position when the compiler provides one. The output panel reports compilation time, generated output size, bytecode length, and function count.
+Choose an example or enter a standalone script. Compile it, inspect the output, then run the generated program. The ES6 compatibility example demonstrates automatic iterable destructuring, default-parameter scope, class static inheritance, and template-object reuse and freezing; no source rewrites or extra build configuration are required. Console output appears below the editor. You can stop a run, restore the example, copy the generated code, or download it. Compile diagnostics include the error code and source position when the compiler provides one. The output panel reports compilation time, generated output size, bytecode length, and function count.
 
 Compilation and execution happen in the browser; the application has no compiler server and does not upload source code. Static application assets are loaded from the hosting site. This first version accepts one JavaScript script and produces an IIFE. The editor does not provide a filesystem, dependency installation, module imports/exports, `require`, dynamic `import()`, or DOM access during execution. Those restrictions are narrower than the Node file API's capabilities.
 
@@ -22,7 +30,7 @@ Compilation runs in a dedicated, terminable worker. Each execution uses a fresh 
 
 The compiler output itself does not contain these isolation controls. Downloaded code executes with its host's globals and permissions. Do not treat virtualization as a security boundary or execute arbitrary downloaded code in a privileged Node.js process.
 
-The demo bounds source input, compilation time, generated code size, execution duration, and retained console output. Stop and timeout dispose of the current execution context so a new run can start. These controls make the interactive demonstration usable; they do not establish browser-engine-level memory isolation or a general service for executing hostile workloads. Asynchronous output is limited to the demo's run lifetime; it is not a long-running application host.
+The demo accepts 64 KiB of UTF-8 source, allows 15 seconds for compilation and runs up to 8 MiB of generated code for 3 seconds. It keeps up to 200 program log entries. Stop and timeout dispose of the current execution context so a new run can start. These controls make the interactive demonstration usable; they do not establish browser-engine-level memory isolation or a general service for executing hostile workloads. Asynchronous output is limited to the demo's run lifetime; it is not a long-running application host.
 
 The Playwright suite exercises the deployed subpath, regular examples, diagnostic handling, stop/timeout recovery, output bounds, and selected network/DOM isolation behaviors. Use that suite when changing worker creation, the runner CSP, iframe flags, or message validation. Do not weaken the sandbox to work around a broken example.
 
@@ -53,6 +61,10 @@ pnpm test:e2e
 
 The Playwright configuration builds the demo and starts its own preview server at `http://127.0.0.1:4173/script-vm-next/`. It uses one browser worker to keep execution-limit tests predictable and saves traces/screenshots on failure. `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` can point to an existing Chromium executable in a local environment; CI installs Playwright's matching Chromium version.
 
+## Vercel and language builds
+
+Vercel builds `main` with `pnpm demo:build --base /` and serves `demo-dist/`. Check both `/` and `/en/` on that deployment. Vite renders the shared `demo/index.html` template for each language. Edit the static copy in `demo/locales/{en,zh-CN}.json` and interactive messages in the corresponding `*.ui.json`. The internal runner uses the same base URL in both languages.
+
 ## GitHub Pages setup
 
 1. In repository Settings → Pages, choose **GitHub Actions** as the build and deployment source.
@@ -69,11 +81,11 @@ The default `main` deployment can include changes newer than the latest npm pack
 
 ## Search and AI discovery
 
-The public landing page contains its project description, usage steps, frequently asked questions, compatibility limits, and documentation links in the initial HTML. Search crawlers and readers do not need to initialize the editor or execute user code to read that information. Its canonical URL is `https://momeak9.github.io/script-vm-next/`; the page also supplies social-sharing metadata and structured data that describe the visible application and its limits.
+The public landing page contains its project description, usage steps, frequently asked questions, compatibility limits, and documentation links in the initial HTML. Search crawlers and readers do not need to initialize the editor or execute user code to read that information. The canonical URLs are `https://momeak9.github.io/script-vm-next/` and `https://momeak9.github.io/script-vm-next/en/`. Each page supplies social-sharing metadata and structured data that describe the visible application and its limits.
 
 The static build includes two discovery files under the same project base:
 
-- [`sitemap.xml`](https://momeak9.github.io/script-vm-next/sitemap.xml) lists the canonical public landing page. It excludes URL fragments, the internal execution runner, and invented modification dates.
+- [`sitemap.xml`](https://momeak9.github.io/script-vm-next/sitemap.xml) lists both language versions of the landing page. It excludes URL fragments, the internal execution runner, and invented modification dates.
 - [`llms.txt`](https://momeak9.github.io/script-vm-next/llms.txt) summarizes the project and points to the source documentation, compatibility matrix, and release status. It is an optional discovery convention, not a standardized guarantee that an AI service will read or cite the project.
 
 The internal `runner.html` carries a `noindex, nofollow, noarchive` robots meta tag. It is an execution implementation detail rather than a separate public tool page. GitHub project Pages lives below `/script-vm-next/`, while crawlers discover robots policy at the origin's `/robots.txt`. A file at `/script-vm-next/robots.txt` cannot set that origin policy, so the project does not publish one or claim to control `https://momeak9.github.io/robots.txt`. If the site moves to a dedicated domain, configure its root robots policy there and reference the sitemap's new absolute URL.

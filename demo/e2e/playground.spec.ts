@@ -159,7 +159,7 @@ test('forged worker messages cannot report completion or bypass the execution ti
   await expect(page.locator('#run-status')).toHaveAttribute('data-status', 'timeout');
   await expect(logs(page)).not.toContainText('forged console output');
   await expect(logs(page)).not.toContainText('forged execution error');
-  await expect(page.locator('iframe[title="Isolated JavaScript execution"]')).toHaveCount(0);
+  await expect(page.locator('iframe[src$="/runner.html"]')).toHaveCount(0);
   await expect(page.locator('#run-button')).toBeEnabled();
 });
 
@@ -195,7 +195,7 @@ test('a user can stop a program and run another one', async ({ page }) => {
   await expect(page.locator('#stop-button')).toBeEnabled();
   await page.locator('#stop-button').click();
   await expect(page.locator('#run-status')).toHaveAttribute('data-status', 'stopped');
-  await expect(page.locator('iframe[title="Isolated JavaScript execution"]')).toHaveCount(0);
+  await expect(page.locator('iframe[src$="/runner.html"]')).toHaveCount(0);
   await compile(page, "console.log('recovered after stop');");
   await run(page);
   await expect(logs(page)).toContainText('recovered after stop');
@@ -245,7 +245,7 @@ test('execution has no DOM and its opaque iframe cannot read parent storage', as
   await compile(page, "console.log('globals', typeof document, typeof window, typeof parent, typeof localStorage); setInterval(() => {}, 100);");
   await page.locator('#run-button').click();
   await expect(logs(page)).toContainText('globals undefined undefined undefined undefined');
-  const iframe = page.locator('iframe[title="Isolated JavaScript execution"]');
+  const iframe = page.locator('iframe[src$="/runner.html"]');
   await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts');
   const frame = page.frames().find(frame => frame.url().endsWith('/runner.html'));
   expect(frame).toBeDefined();

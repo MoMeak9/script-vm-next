@@ -40,7 +40,13 @@
     "NOTICE",
     "docs/ai-usage-notice.md",
     "docs/compatibility.md",
-    "docs/runtime-assembly.md"
+    "docs/compatibility.zh-CN.md",
+    "docs/runtime-assembly.md",
+    "docs/runtime-assembly.zh-CN.md",
+    "docs/playground.md",
+    "docs/playground.zh-CN.md",
+    "docs/build-tool-plugins.md",
+    "docs/build-tool-plugins.en.md"
   ],
   "engines": {
     "node": ">=20"

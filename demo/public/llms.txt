@@ -4,6 +4,7 @@
 
 ## Project and demonstration
 
+- [English playground](https://momeak9.github.io/script-vm-next/en/) · [中文演示指南](https://github.com/MoMeak9/script-vm-next/blob/main/docs/playground.zh-CN.md)
 - [Canonical browser playground](https://momeak9.github.io/script-vm-next/): Edit a single JavaScript script, compile it locally in the browser, inspect the generated IIFE and runtime requirements, and run it with bounded console output. Source code is not uploaded to a compiler server.
 - [Source repository](https://github.com/MoMeak9/script-vm-next): The current release target is 0.2.0-beta.1. The npm package is not yet published; consult the README for local builds, package verification, and release status.
 - [English README](https://github.com/MoMeak9/script-vm-next/blob/main/README.md): APIs, CLI, installation status, and development requirements.
@@ -15,7 +16,7 @@
 - [Compatibility matrix](https://github.com/MoMeak9/script-vm-next/blob/main/docs/compatibility.md): Verified ES2015 scope, documented differences from native engines, later-edition coverage, and module boundaries.
 - [Compile-time runtime assembly](https://github.com/MoMeak9/script-vm-next/blob/main/docs/runtime-assembly.md): The default runtime: 'auto' includes the instructions and helper dependencies needed by all compiled functions. runtime: 'full' retains the complete interpreter for comparison; it does not add unsupported syntax.
 - [Playground guide](https://github.com/MoMeak9/script-vm-next/blob/main/docs/playground.md): Local browser compilation, execution isolation, limits, and GitHub Pages deployment.
-- [Build-tool plugin integration](https://github.com/MoMeak9/script-vm-next/blob/main/docs/build-tool-plugins.md) covers host configurations, mode selection and acceptance tests for Vite, Rollup, webpack, esbuild, Rspack and Babel 7.
+- [Build-tool plugin integration](https://github.com/MoMeak9/script-vm-next/blob/main/docs/build-tool-plugins.en.md) ([中文](https://github.com/MoMeak9/script-vm-next/blob/main/docs/build-tool-plugins.md)) covers host configurations, mode selection and acceptance tests for Vite, Rollup, webpack, esbuild, Rspack and Babel 7.
 - [Test262 baseline](https://github.com/MoMeak9/script-vm-next/blob/main/docs/test262.md): The gated ES2015 language subset, the non-gating coverage and module audits, exclusions, and execution modes.
 
 ## Boundaries

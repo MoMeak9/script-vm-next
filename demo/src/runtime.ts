@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import type { ProgramArtifact } from '../../src/compiler/types'
 
 export interface CompileResult {
@@ -72,25 +73,25 @@ export function createCompiler(): Compiler {
       })
       worker.addEventListener('error', (event) => {
         event.preventDefault()
-        reset(new Error(event.message || 'The compiler worker could not start.'))
+        reset(new Error(event.message || t.startWorker))
       })
-      worker.addEventListener('messageerror', () => reset(new Error('Invalid compiler worker response.')))
+      worker.addEventListener('messageerror', () => reset(new Error(t.invalidResponse)))
     }
     return worker
   }
 
   return {
     compile(source, debug = false) {
-      if (disposed) return Promise.reject(new Error('The compiler has been disposed.'))
+      if (disposed) return Promise.reject(new Error(t.disposed))
       if (new TextEncoder().encode(source).byteLength > MAX_SOURCE_BYTES) {
-        return Promise.reject(new Error('Source exceeds the 64 KiB playground limit.'))
+        return Promise.reject(new Error(t.maxSource))
       }
-      if (pending) reset(new Error('Compilation cancelled.'))
+      if (pending) reset(new Error(t.compileCancelled))
       return new Promise((resolve, reject) => {
         try {
           const active = getWorker()
           const id = ++nextId
-          const timer = setTimeout(() => reset(new Error('Compilation timed out after 15 seconds.')), COMPILE_TIMEOUT_MS)
+          const timer = setTimeout(() => reset(new Error(t.compileTimeout)), COMPILE_TIMEOUT_MS)
           pending = { id, resolve, reject, timer }
           active.postMessage({ id, source, debug })
         } catch (error) {
@@ -99,10 +100,10 @@ export function createCompiler(): Compiler {
         }
       })
     },
-    cancel: () => reset(new Error('Compilation cancelled.')),
+    cancel: () => reset(new Error(t.compileCancelled)),
     dispose() {
       disposed = true
-      reset(new Error('The compiler has been disposed.'))
+      reset(new Error(t.disposed))
     },
   }
 }
@@ -125,14 +126,14 @@ export interface RunOptions {
  */
 export function runCode(code: string, options: RunOptions): { stop(): void } {
   if (code.length > MAX_GENERATED_LENGTH) {
-    options.onError('Generated code exceeds the 8 MiB playground limit.')
+    options.onError(t.maxOutput)
     return { stop() {} }
   }
 
   const token = crypto.randomUUID()
   const iframe = document.createElement('iframe')
   iframe.sandbox.add('allow-scripts')
-  iframe.title = 'Isolated JavaScript execution'
+  iframe.title = t.isolated
   iframe.hidden = true
   iframe.src = new URL(`${import.meta.env.BASE_URL}runner.html`, window.location.href).href
   let finished = false
@@ -178,7 +179,7 @@ export function runCode(code: string, options: RunOptions): { stop(): void } {
         end('completed')
         break
       case 'error':
-        fail(typeof data.message === 'string' ? data.message.slice(0, MAX_LOG_LENGTH) : 'Execution failed.')
+        fail(typeof data.message === 'string' ? data.message.slice(0, MAX_LOG_LENGTH) : t.executionFailed)
         break
     }
   }
@@ -186,9 +187,9 @@ export function runCode(code: string, options: RunOptions): { stop(): void } {
   iframe.addEventListener('load', () => {
     if (!finished) iframe.contentWindow?.postMessage({ type: 'run', token, code }, '*')
   }, { once: true })
-  iframe.addEventListener('error', () => fail('The isolated runner could not load.'), { once: true })
+  iframe.addEventListener('error', () => fail(t.loadRunner), { once: true })
   window.addEventListener('message', onMessage)
-  timer = setTimeout(() => fail('The isolated runner could not start within 10 seconds.'), 10_000)
+  timer = setTimeout(() => fail(t.startRunner), 10_000)
   document.body.append(iframe)
   options.onStatus('running')
   return { stop: () => end('stopped') }

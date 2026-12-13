@@ -87,7 +87,7 @@ test('project information, FAQs, and the follow invitation are readable without 
     await expect(page.getByRole('heading', { level: 1 })).toContainText('JavaScript');
     await expect(page.locator('#project-overview')).toBeVisible();
     await expect(page.locator('#project-overview')).toContainText('字节码');
-    await expect(page.locator('#project-overview a[href*="docs/compatibility.md"]')).toBeVisible();
+    await expect(page.locator('#project-overview a[href*="docs/compatibility.zh-CN.md"]')).toBeVisible();
 
     const questions = page.locator('#faq details');
     expect(await questions.count()).toBeGreaterThanOrEqual(3);
@@ -134,7 +134,7 @@ test('discovery files describe only public content and exclude the execution run
     if (document.querySelector('parsererror')) throw new Error('Invalid sitemap XML');
     return Array.from(document.querySelectorAll('loc'), node => node.textContent);
   }, await sitemap.text());
-  expect(locations).toEqual([canonicalUrl]);
+  expect(locations).toEqual([canonicalUrl, canonicalUrl + 'en/']);
 
   const llms = await request.get('llms.txt');
   expect(llms.ok()).toBe(true);

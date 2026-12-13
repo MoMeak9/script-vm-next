@@ -1,3 +1,4 @@
+import { t, enableLanguageSwitch, takeDraft } from './i18n';
 import { basicSetup, EditorView } from 'codemirror';
 import { EditorState } from '@codemirror/state';
 import { javascript } from '@codemirror/lang-javascript';
@@ -23,7 +24,8 @@ const exampleSelect = element<HTMLSelectElement>('example-select');
 const consoleOutput = element('console-output');
 const compiler = createCompiler();
 const encoder = new TextEncoder();
-let selectedExample = examples[0];
+const draft = takeDraft();
+let selectedExample = examples.find(example => example.id === draft?.id) ?? examples[0];
 let compiled: CompileResult | undefined;
 let compiledSource: string | undefined;
 let compiling = false;
@@ -36,19 +38,19 @@ let logCount = 0;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 const sourceEditor = new EditorView({
-  doc: selectedExample.source,
+  doc: draft?.source ?? selectedExample.source,
   extensions: [
     basicSetup,
     javascript(),
-    EditorView.contentAttributes.of({ 'aria-label': 'JavaScript 源码', 'aria-multiline': 'true', spellcheck: 'false' }),
+    EditorView.contentAttributes.of({ 'aria-label': t.sourceEditor, 'aria-multiline': 'true', spellcheck: 'false' }),
     EditorView.updateListener.of(update => {
       if (!update.docChanged) return;
       updateSourceSize();
       updateButtons();
       element('runtime-details').hidden = true;
       if (!compiling) {
-        element('app-status').textContent = '源码已修改，请重新编译';
-        element('output-caption').textContent = compiled ? '源码已修改 · 产物待更新' : '等待编译';
+        element('app-status').textContent = t.edited;
+        element('output-caption').textContent = compiled ? t.stale : t.waiting;
       }
       hideError();
     }),
@@ -67,13 +69,13 @@ const sourceEditor = new EditorView({
 });
 
 const outputEditor = new EditorView({
-  doc: '// 编译完成后，自包含的 JavaScript 产物会显示在这里。',
+  doc: t.placeholder,
   extensions: [
     basicSetup,
     javascript(),
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
-    EditorView.contentAttributes.of({ 'aria-label': '只读编译产物', 'aria-readonly': 'true', tabindex: '0' }),
+    EditorView.contentAttributes.of({ 'aria-label': t.outputEditor, 'aria-readonly': 'true', tabindex: '0' }),
     EditorView.theme({
       '&': { color: '#b8c6e3', backgroundColor: '#1b2438' },
       '.cm-gutters': { backgroundColor: '#1b2438', color: '#5c6c8c', border: 'none' },
@@ -89,7 +91,7 @@ const outputEditor = new EditorView({
 });
 
 function formatBytes(bytes: number): string {
-  return bytes < 1024 ? `${bytes.toLocaleString()} B` : `${(bytes / 1024).toFixed(1)} KiB`;
+  return bytes < 1024 ? `${bytes.toLocaleString(document.documentElement.lang)} B` : `${(bytes / 1024).toFixed(1)} KiB`;
 }
 
 function updateSourceSize(): void {
@@ -100,9 +102,9 @@ function updateRuntimeDetails(result: CompileResult): void {
   const runtime = result.stats.runtime;
   element('runtime-details').hidden = !runtime;
   if (!runtime) return;
-  const labels = { sync: '同步', async: '异步', generator: '生成器', 'async-generator': '异步生成器' };
-  element('runtime-summary').textContent = ` · ${runtime.instructionCount.toLocaleString()} 类指令`;
-  element('runtime-modes').textContent = runtime.executionModes.map(mode => labels[mode]).join('、');
+  const labels = { sync: t.sync, async: t.async, generator: t.generator, 'async-generator': t.asyncGenerator };
+  element('runtime-summary').textContent = ` · ${runtime.instructionCount.toLocaleString(document.documentElement.lang)} ${t.instructions}`;
+  element('runtime-modes').textContent = runtime.executionModes.map(mode => labels[mode]).join(t.separator);
 }
 
 function updateButtons(): void {
@@ -120,7 +122,7 @@ function hideError(): void {
   errorLocation = undefined;
 }
 
-function showError(error: unknown, title = '编译失败'): void {
+function showError(error: unknown, title = t.failed): void {
   const failure = error instanceof Error ? error as CompileFailure : new Error(String(error)) as CompileFailure;
   element('error-title').textContent = title;
   const location = failure.line
@@ -150,8 +152,8 @@ async function compileSource(): Promise<void> {
   const source = sourceEditor.state.doc.toString();
   compiling = true;
   hideError();
-  element('app-status').textContent = '正在编译…';
-  element('output-caption').textContent = '编译中…';
+  element('app-status').textContent = t.compiling;
+  element('output-caption').textContent = t.busy;
   element('runtime-details').hidden = true;
   updateButtons();
   try {
@@ -162,20 +164,20 @@ async function compileSource(): Promise<void> {
     outputEditor.dispatch({ changes: { from: 0, to: outputEditor.state.doc.length, insert: result.code } });
     element('metric-duration').textContent = `${result.durationMs.toFixed(1)} ms`;
     element('metric-size').textContent = formatBytes(encoder.encode(result.code).byteLength);
-    element('metric-bytecode').textContent = result.stats.bytecodeWords.toLocaleString();
-    element('metric-functions').textContent = result.stats.functionCount.toLocaleString();
+    element('metric-bytecode').textContent = result.stats.bytecodeWords.toLocaleString(document.documentElement.lang);
+    element('metric-functions').textContent = result.stats.functionCount.toLocaleString(document.documentElement.lang);
     const current = source === sourceEditor.state.doc.toString();
     if (current) updateRuntimeDetails(result);
-    element('output-caption').textContent = current ? '编译成功 · IIFE' : '源码已修改 · 产物待更新';
-    element('app-status').textContent = current ? '编译完成，可以运行产物' : '源码已修改，请重新编译';
+    element('output-caption').textContent = current ? t.success : t.stale;
+    element('app-status').textContent = current ? t.ready : t.edited;
   } catch (error) {
     if (generation !== compilationGeneration) return;
     compiled = undefined;
     compiledSource = undefined;
     showError(error);
-    element('output-caption').textContent = '编译失败';
-    element('app-status').textContent = '请修改源码后重新编译';
-    outputEditor.dispatch({ changes: { from: 0, to: outputEditor.state.doc.length, insert: '// 本次编译失败。请查看诊断信息并修改源码。' } });
+    element('output-caption').textContent = t.failed;
+    element('app-status').textContent = t.correct;
+    outputEditor.dispatch({ changes: { from: 0, to: outputEditor.state.doc.length, insert: t.diagnostic } });
     for (const id of ['metric-duration', 'metric-size', 'metric-bytecode', 'metric-functions']) element(id).textContent = '—';
   } finally {
     if (generation === compilationGeneration) {
@@ -190,7 +192,7 @@ function clearConsole(): void {
   const message = document.createElement('p');
   message.id = 'console-empty';
   message.className = 'console-empty';
-  message.textContent = '↳ 点击「运行产物」，在这里查看 console 输出。代码不会自动执行。';
+  message.textContent = t.empty;
   consoleOutput.append(message);
   logCount = 0;
   element('console-count').textContent = '0';
@@ -231,14 +233,14 @@ function runCompiled(): void {
       },
       onStatus(status) {
         if (generation !== runGeneration) return;
-        const labels = { running: '运行中', completed: '运行完成', stopped: '已停止', timeout: '运行超时' };
+        const labels = { running: t.running, completed: t.completed, stopped: t.stopped, timeout: t.timeout };
         setRunStatus(status, labels[status]);
         if (status !== 'running') {
           running = false;
           activeRun = undefined;
-          if (status === 'timeout') addLog({ level: 'warn', text: '运行超过 3 秒，已自动停止。你可以修改代码后重新编译、运行。' });
+          if (status === 'timeout') addLog({ level: 'warn', text: t.timeoutNote });
           if (status === 'completed' && logCount === 0) {
-            element('console-empty').textContent = '↳ 运行完成，没有 console 输出。';
+            element('console-empty').textContent = t.noLogs;
           }
           updateButtons();
         }
@@ -247,14 +249,14 @@ function runCompiled(): void {
         if (generation !== runGeneration) return;
         running = false;
         activeRun = undefined;
-        setRunStatus('error', '运行失败');
+        setRunStatus('error', t.runFailed);
         addLog({ level: 'error', text: message });
         updateButtons();
       },
     });
   } catch (error) {
     running = false;
-    setRunStatus('error', '运行失败');
+    setRunStatus('error', t.runFailed);
     addLog({ level: 'error', text: error instanceof Error ? error.message : String(error) });
     updateButtons();
   }
@@ -269,7 +271,7 @@ function resetToExample(): void {
   sourceEditor.dispatch({ changes: { from: 0, to: sourceEditor.state.doc.length, insert: selectedExample.source }, selection: { anchor: 0 }, scrollIntoView: true });
   element('example-description').textContent = selectedExample.description;
   clearConsole();
-  setRunStatus('idle', '尚未运行');
+  setRunStatus('idle', t.idle);
   void compileSource();
 }
 
@@ -283,9 +285,9 @@ function toast(message: string): void {
 async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
-    toast('已复制到剪贴板');
+    toast(t.copied);
   } catch {
-    toast('无法访问剪贴板，请选择文本手动复制');
+    toast(t.manualCopy);
   }
 }
 
@@ -295,6 +297,11 @@ for (const example of examples) {
   option.textContent = example.label;
   exampleSelect.append(option);
 }
+exampleSelect.value = selectedExample.id;
+enableLanguageSwitch(() => {
+  const source = sourceEditor.state.doc.toString();
+  return { id: selectedExample.id, source: source === selectedExample.source ? undefined : source };
+});
 exampleSelect.addEventListener('change', () => {
   selectedExample = examples.find(example => example.id === exampleSelect.value) || examples[0];
   resetToExample();
@@ -306,8 +313,8 @@ stopButton.addEventListener('click', () => {
     ++compilationGeneration;
     compiler.cancel();
     compiling = false;
-    element('app-status').textContent = '编译已停止';
-    element('output-caption').textContent = '编译已停止';
+    element('app-status').textContent = t.cancelled;
+    element('output-caption').textContent = t.cancelled;
   }
   stopExecution();
   updateButtons();
@@ -343,7 +350,6 @@ window.addEventListener('pageshow', event => {
 });
 
 element('version-label').textContent = `v${__APP_VERSION__}`;
-element('release-status').textContent = `预发布准备中 · v${__APP_VERSION__}`;
 element('commit-label').textContent = __BUILD_COMMIT__.slice(0, 8);
 element('example-description').textContent = selectedExample.description;
 updateSourceSize();

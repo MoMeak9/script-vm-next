@@ -6,6 +6,8 @@ authority-id: method.build-tool-plugins
 
 # 构建工具插件集成 / Build-tool plugin integration
 
+[English](build-tool-plugins.en.md) · **简体中文**
+
 [Issue #48](https://github.com/MoMeak9/script-vm-next/issues/48) 的四个阶段已合入 `main`。Vite、Rollup、webpack、esbuild 和 Rspack 支持入口与逐模块两种模式。Babel 7 有独立的模块转换插件。本文记录设计取舍和验收方法。安装与选项见[中文 README](../README.zh-CN.md#构建工具插件受保护入口) 和 [English README](../README.md#build-tool-plugins-protected-entries)。
 
 ## 如何选择模式
@@ -105,7 +107,7 @@ pnpm test:e2e demo/e2e/plugin-hmr.spec.ts
 
 ## 适用边界
 
-- `compileModule()` 保留原始导入路径、`export *`、`import.meta` 和字面量 `import()`，动态导入的第二参数交给宿主处理。暂不支持静态导入属性和顶层 `await`。循环依赖中的回调按各导出的初始化进度读取绑定，详见[兼容性矩阵](compatibility.md)。
+- `compileModule()` 保留原始导入路径、`export *`、`import.meta` 和字面量 `import()`，动态导入的第二参数交给宿主处理。ESM 可使用顶层 `await`，保留 JSON 导入属性需要 `target: 'es2025'`。循环依赖中的回调按各导出的初始化进度读取绑定，详见[兼容性矩阵](compatibility.md)。
 - 逐模块插件加载共享运行时时，宿主可能尚未提供所有模块，因此插件使用 `full`。若能提前收集整批模块的需求，可用[共享运行时 API](runtime-assembly.md#sharing-an-interpreter-between-modules)生成 `auto` 解释器。
 - Source map 覆盖指令起点。解释器和包装代码不参与映射，VM 异常栈暂不报告原始源码位置。
 - 产物沿用宿主全局对象和执行权限。这里的验证属于[仓库内集成案例](integrations.md)，不代表外部生产采用。新增宿主或模式须有最小示例并通过自动化验收后，才列为已支持。

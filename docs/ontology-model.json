@@ -182,6 +182,7 @@
     {"path": "README.md", "elements": ["entity.package", "attr.package.api", "attr.package.cli", "rule.no-consumer-transpilation"]},
     {"path": "README.zh-CN.md", "elements": ["entity.package", "attr.package.api", "attr.package.cli", "rule.no-consumer-transpilation"]},
     {"path": "docs/compatibility.md", "elements": ["entity.compatibility-matrix", "attr.compatibility-matrix.verified-cases", "attr.compatibility-matrix.boundaries", "rel.compatibility-describes-package", "rule.compatibility-is-current-behavior", "rule.no-consumer-transpilation"]},
+    {"path": "docs/compatibility.zh-CN.md", "elements": ["entity.compatibility-matrix", "attr.compatibility-matrix.verified-cases", "attr.compatibility-matrix.boundaries", "rel.compatibility-describes-package", "rule.compatibility-is-current-behavior", "rule.no-consumer-transpilation"]},
     {"path": "docs/semantic-lowering.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "attr.package.api", "attr.runtime-assembly.mode"]},
     {"path": "docs/es2015-boundaries.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
     {"path": "docs/class-lexical-semantics.md", "elements": ["entity.semantic-area", "rel.semantic-area-details-compatibility"]},
@@ -191,9 +192,11 @@
     {"path": "docs/runtime-intrinsics.md", "elements": ["entity.semantic-area", "rel.semantic-area-details-compatibility"]},
     {"path": "docs/static-module-linking.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
     {"path": "docs/runtime-assembly.md", "elements": ["entity.runtime-assembly", "attr.runtime-assembly.mode", "rel.runtime-assembly-configures-package", "rule.runtime-auto-default"]},
+    {"path": "docs/runtime-assembly.zh-CN.md", "elements": ["entity.runtime-assembly", "attr.runtime-assembly.mode", "rel.runtime-assembly-configures-package", "rule.runtime-auto-default"]},
     {"path": "docs/test262.md", "elements": ["entity.test262-baseline", "attr.test262-baseline.scope", "rel.test262-verifies-compatibility", "rule.test262-is-selected-baseline"]},
     {"path": "docs/acceptance.md", "elements": ["entity.acceptance-evidence", "attr.acceptance-evidence.matrix", "attr.acceptance-evidence.budgets", "rel.acceptance-verifies-release", "rule.acceptance-uses-packed-artifact"]},
     {"path": "docs/playground.md", "elements": ["entity.playground", "attr.playground.isolation", "rel.playground-demonstrates-package"]},
+    {"path": "docs/playground.zh-CN.md", "elements": ["entity.playground", "attr.playground.isolation", "rel.playground-demonstrates-package"]},
     {"path": "docs/releasing.md", "elements": ["entity.release-process", "attr.release-process.validation", "rel.release-publishes-package"]},
     {"path": "docs/integrations.md", "elements": ["entity.integration-evidence", "attr.integration-evidence.acceptance", "rel.integration-evidences-package", "rule.integration-case-reproducible"]},
     {"path": "docs/00-tutorial-guide.md", "elements": ["entity.architecture-tutorial", "rel.architecture-tutorial-teaches-package", "rule.tutorials-mark-simplification"]},
@@ -217,6 +220,7 @@
     {"path": "docs/from-zero-jsvm/11-pack-modules-cli-debug.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
     {"path": "docs/from-zero-jsvm/12-complete-mini-jsvm-review.md", "elements": ["entity.from-zero-tutorial", "attr.from-zero-tutorial.chapter"]},
     {"path": "docs/build-tool-plugins.md", "elements": ["entity.build-tool-plugins", "attr.build-tool-plugins.integration-model", "attr.build-tool-plugins.roadmap", "rel.build-tool-plugins-configures-package", "rule.build-tool-plugins-design-status"]},
+    {"path": "docs/build-tool-plugins.en.md", "elements": ["entity.build-tool-plugins", "attr.build-tool-plugins.integration-model", "attr.build-tool-plugins.roadmap", "rel.build-tool-plugins-configures-package", "rule.build-tool-plugins-design-status"]},
     {"path": "docs/ai-usage-notice.md", "elements": ["entity.ai-usage-notice", "attr.ai-usage-notice.metadata", "attr.ai-usage-notice.declaration", "attr.ai-usage-notice.injection-safety", "rel.ai-usage-notice-configures-package", "rule.strip-metadata", "rule.ai-notice-opt-in", "rule.ai-notice-injection-safe"]}
   ]
 }

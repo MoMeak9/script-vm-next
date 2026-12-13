@@ -6,6 +6,8 @@ authority-id: reference.runtime-assembly
 
 # Compile-time runtime assembly
 
+**English** · [简体中文](runtime-assembly.zh-CN.md)
+
 By default the compiler embeds an interpreter in each program. With `runtime: 'auto'`, programs include the instructions, execution loops and helper dependencies they need. A script that only calls `console.log` does not include class or generator support.
 
 This happens inside the compiler. Consumers pass ordinary JavaScript without a Babel configuration, source rewrite or extra build step. The output remains a self-contained bytecode program and interpreter using host globals; it does not execute the original source as a fallback.

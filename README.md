@@ -8,7 +8,7 @@ ES2015 (ES6) language support is verified against a gated Test262 baseline: ever
 
 ## Try the playground
 
-The playground is live at **[momeak9.github.io/script-vm-next](https://momeak9.github.io/script-vm-next/)**, deployed through GitHub Actions to GitHub Pages. Edit a standalone script, compile it, inspect the generated code and statistics, and run it with bounded console output and a stop button.
+Open the playground in **[English](https://script-vm-next.vercel.app/en/)** or **[简体中文](https://script-vm-next.vercel.app/)**. Both languages are also available on [GitHub Pages](https://momeak9.github.io/script-vm-next/en/). Edit a standalone script, compile it, inspect the generated code and statistics, and run it with bounded console output and a stop button.
 
 The playground accepts single-file JavaScript and emits an IIFE. It does not provide a DOM, local modules, `require`, or dynamic `import()`. Compilation runs locally in a browser worker. Execution uses a separate worker inside an opaque-origin sandbox iframe with a network-denying policy. Downloaded output uses the globals of its execution host: **the compiler's generated code is not itself a security sandbox**.
 
@@ -150,7 +150,7 @@ Vite, Rollup, webpack, esbuild and Rspack support both modes. Choose based on wh
 | `entry` (default) | A disk entry and its dependencies can use the file API's Node resolution. | One interpreter per protected entry, `auto` by default. |
 | [`per-module`](#per-module-mode) | The bundler must resolve aliases, split dynamic imports or handle Vite dev HMR. | One shared `full` interpreter by default. |
 
-Import `scriptVmNext` (named or default) from `@momeak/script-vm-next/vite`, `/rollup`, `/webpack`, `/esbuild` or `/rspack` and add it to the host's `plugins` array. These five adapters use [unplugin](https://github.com/unjs/unplugin) and require Node.js `^20.19.0 || >=22.12.0`. See the [host configurations](scripts/plugin-hosts/run.mjs) and [integration guide](docs/build-tool-plugins.md).
+Import `scriptVmNext` (named or default) from `@momeak/script-vm-next/vite`, `/rollup`, `/webpack`, `/esbuild` or `/rspack` and add it to the host's `plugins` array. These five adapters use [unplugin](https://github.com/unjs/unplugin) and require Node.js `^20.19.0 || >=22.12.0`. See the [host configurations](scripts/plugin-hosts/run.mjs) and [integration guide](docs/build-tool-plugins.en.md).
 
 ```js
 // vite.config.mjs
