@@ -1,7 +1,7 @@
 import type * as t from '@babel/types'
 import { CompileError, compileStep } from './diagnostics'
 import { emitBytecode } from './emit'
-import { findDirectEval, findImportMeta, findTopLevelAwait, liftModuleInstanceAwait, normalizeAst, parseSource } from './frontend'
+import { findImportMeta, findTopLevelAwait, liftModuleInstanceAwait, normalizeAst, parseSource, rejectDirectEval } from './frontend'
 import { lowerToIR } from './lowering'
 import { packArtifact } from './pack'
 import { buildAiNotice, buildLicenseFooter, collectLicenses } from './ai-notice'
@@ -33,8 +33,8 @@ export interface ProgramCompileOptions extends OutputOptions {
   liftModuleAwait?: { instance: string; bridge: string }
   /** Resolved deployment syntax baseline; defaults to es2022. */
   target?: ResolvedTarget
-  /** The caller already checked original source regexes against the target. */
-  targetSourceChecked?: boolean
+  /** The bundler checked direct eval and target regexes on every original input. */
+  bundledInputsChecked?: boolean
   sharedRuntime?: ProgramArtifact['sharedRuntime']
   hostModule?: ProgramArtifact['hostModule']
   relativeImportMarker?: string
@@ -62,19 +62,6 @@ export function resolveRuntimeMode(runtime: unknown, filename?: string): Runtime
     })
   }
   return runtime
-}
-
-function rejectDirectEval(file: t.File, filename?: string): void {
-  const call = compileStep('validate', filename, () => findDirectEval(file))
-  if (!call) return
-  throw new CompileError(
-    'Direct eval is not supported: evaluated code cannot access the VM\'s bindings. Use indirect eval ((0, eval)(code)) for global code.',
-    {
-      code: 'UNSUPPORTED_FEATURE', stage: 'validate', filename,
-      line: call.loc?.start.line,
-      column: typeof call.loc?.start.column === 'number' ? call.loc.start.column + 1 : undefined,
-    }
-  )
 }
 
 function validateOutputOptions(options: ProgramCompileOptions): void {
@@ -112,8 +99,9 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
   const parsed = typeof source === 'string'
     ? compileStep('parse', filename, () => parseSource(source, format === 'esm' ? 'module' : 'script'))
     : source
-  if (!options.targetSourceChecked) {
+  if (!options.bundledInputsChecked) {
     compileStep('validate', filename, () => assertRegExpTarget(parsed, target, filename))
+    rejectDirectEval(parsed, filename)
   }
   const topLevelAwait = findTopLevelAwait(parsed)
   const importMeta = findImportMeta(parsed)
@@ -147,7 +135,6 @@ export function compileProgram(source: string | t.File, options: ProgramCompileO
       code: 'INVALID_INPUT', stage: 'validate', filename,
     })
   }
-  rejectDirectEval(parsed, filename)
   const file = compileStep('normalize', filename, () => normalizeAst(parsed, filename, options.relativeImportMarker))
   if (options.liftModuleAwait) compileStep('normalize', filename, () => liftModuleInstanceAwait(
     file, options.liftModuleAwait!.instance, options.liftModuleAwait!.bridge,

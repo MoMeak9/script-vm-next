@@ -134,7 +134,7 @@
     },
     {
       "id": "rule.test262-is-selected-baseline",
-      "statement": "The Test262 baseline is a selected, pinned, script-only subset run in both runtime modes with no allowed failures; passing it does not establish complete ES2015 compatibility.",
+      "statement": "The Test262 baseline is a selected, pinned set of scripts, asynchronous scripts and modules run in both runtime modes with no allowed failures; passing it does not establish complete ES2015 compatibility.",
       "traces": ["docs/test262.md"]
     },
     {
@@ -182,6 +182,7 @@
     {"path": "README.md", "elements": ["entity.package", "attr.package.api", "attr.package.cli", "rule.no-consumer-transpilation"]},
     {"path": "README.zh-CN.md", "elements": ["entity.package", "attr.package.api", "attr.package.cli", "rule.no-consumer-transpilation"]},
     {"path": "docs/compatibility.md", "elements": ["entity.compatibility-matrix", "attr.compatibility-matrix.verified-cases", "attr.compatibility-matrix.boundaries", "rel.compatibility-describes-package", "rule.compatibility-is-current-behavior", "rule.no-consumer-transpilation"]},
+    {"path": "docs/semantic-lowering.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "attr.package.api", "attr.runtime-assembly.mode"]},
     {"path": "docs/es2015-boundaries.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},
     {"path": "docs/class-lexical-semantics.md", "elements": ["entity.semantic-area", "rel.semantic-area-details-compatibility"]},
     {"path": "docs/es2015-object-semantics.md", "elements": ["entity.semantic-area", "attr.semantic-area.verification", "rel.semantic-area-details-compatibility", "rule.no-consumer-transpilation"]},

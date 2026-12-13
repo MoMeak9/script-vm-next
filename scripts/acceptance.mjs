@@ -506,7 +506,7 @@ async function main() {
       },
       diagnostics: driver.source.diagnostic,
       deploymentTargets: driver.file.targets,
-      directOnly: driver.checks.directOnly,
+      identicalRuntimeBytecode: driver.checks.identicalRuntimeBytecode,
     },
     bundlers,
     browser: browser ? { report: browser.report, requests: browser.requests.length } : null,

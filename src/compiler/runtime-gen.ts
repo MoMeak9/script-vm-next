@@ -347,17 +347,18 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
     if (!intrinsicReflectSet(globalObject, name, value) && strict) throw new intrinsicTypeError('Cannot assign global ' + name);
   }
 
+  // Loose null checks also match document.all, a valid object and receiver.
   function setProperty(object, key, value, strict) {
     // Keep the original receiver (including primitives) when invoking inherited
     // setters. Reflect returns false for writes that sloppy code must ignore.
-    if (object == null) throw new intrinsicTypeError('Cannot set property of null or undefined');
+    if (object === null || object === undefined) throw new intrinsicTypeError('Cannot set property of null or undefined');
     var success = intrinsicReflectSet(intrinsicObject(object), key, value, object);
     if (!success && strict) throw new intrinsicTypeError('Cannot assign to property');
     return value;
   }
 
   function deleteProperty(object, key, strict) {
-    if (object == null) throw new intrinsicTypeError('Cannot delete property of null or undefined');
+    if (object === null || object === undefined) throw new intrinsicTypeError('Cannot delete property of null or undefined');
     var success = intrinsicReflectDelete(intrinsicObject(object), key);
     if (!success && strict) throw new intrinsicTypeError('Cannot delete property');
     return success;
@@ -537,7 +538,7 @@ ${Array.from({ length: 33 }, (_, size) => `      function () { return [${Array(s
       slotNames: meta.slotNames,
       parent: parentEnv,
       scopeDepth: 0,
-      thisValue: meta.strict || meta.module ? thisValue : thisValue == null ? globalObject : intrinsicObject(thisValue),
+      thisValue: meta.strict || meta.module ? thisValue : thisValue === null || thisValue === undefined ? globalObject : intrinsicObject(thisValue),
       args: args,
     }
     for (var i = 0; i < meta.slotCount; i++) {

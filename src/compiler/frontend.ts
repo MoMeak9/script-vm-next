@@ -4,7 +4,7 @@ import type { NodePath } from '@babel/traverse'
 import * as t from '@babel/types'
 import { normalizeFunctionParameters } from './parameter-normalization'
 import { inferFunctionNames } from './named-evaluation'
-import { CompileError } from './diagnostics'
+import { CompileError, compileStep } from './diagnostics'
 
 // Babel publishes CommonJS. Native ESM and browser bundlers may expose its
 // callable default one level below the module's default export.
@@ -35,7 +35,7 @@ export function parseSource(source: string, sourceType: 'module' | 'script' | 'u
 /** A direct eval would run host-evaluated code that cannot see VM bindings,
  * so it is rejected instead of compiled. An unshadowed `eval(...)` or `(eval)(...)`
  * call is direct; `(0, eval)(...)`, `eval?.(...)` and member calls are indirect. */
-export function findDirectEval(file: t.File): t.CallExpression | undefined {
+function findDirectEval(file: t.File): t.CallExpression | undefined {
   let found: t.CallExpression | undefined
   traverse(file, {
     CallExpression(path) {
@@ -48,6 +48,19 @@ export function findDirectEval(file: t.File): t.CallExpression | undefined {
   return found
 }
 
+export function rejectDirectEval(file: t.File, filename?: string): void {
+  const call = compileStep('validate', filename, () => findDirectEval(file))
+  if (!call) return
+  throw new CompileError(
+    'Direct eval is not supported: evaluated code cannot access the VM\'s bindings. Use indirect eval ((0, eval)(code)) for global code.',
+    {
+      code: 'UNSUPPORTED_FEATURE', stage: 'validate', filename,
+      line: call.loc?.start.line,
+      column: typeof call.loc?.start.column === 'number' ? call.loc.start.column + 1 : undefined,
+    }
+  )
+}
+
 // Babel does not check regular expression patterns. Pattern and flag errors
 // are early errors, so report them as parse-stage SyntaxErrors.
 function validateRegExpLiterals(file: t.File) {
@@ -57,7 +70,8 @@ function validateRegExpLiterals(file: t.File) {
       try {
         new RegExp(pattern, flags)
       } catch (cause) {
-        throw Object.assign(new SyntaxError((cause as Error).message), { loc: loc?.start })
+        if (!(cause instanceof SyntaxError)) throw cause
+        throw Object.assign(cause, { loc: loc?.start })
       }
     },
   })

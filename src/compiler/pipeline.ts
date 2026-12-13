@@ -100,7 +100,7 @@ export default function compile(
     filename: sourceFile, format, debug: options.debug, runtime,
     exportNames, exportsIdentifier, notifyIdentifier, hostImports, hostExports, licenses,
     hostModule, relativeImportMarker, moduleAsync, target: targetEnvironment,
-    targetSourceChecked: bundled,
+    bundledInputsChecked: bundled,
     prepareImports: relativeImportMarker ? undefined : file => {
       const literals = new Set<string>()
       rebaseDynamicImports(file, entryPath, outputDir, '@script-vm/intrinsic/RelativeSpecifier', literals,

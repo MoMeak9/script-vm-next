@@ -72,7 +72,7 @@ export function compileModule(source: string, options: CompileModuleOptions = {}
     filename, format: 'esm', debug: options.debug, runtime,
     ...outputOptions(options),
     target,
-    targetSourceChecked: true,
+    bundledInputsChecked: true,
     licenses: linked.licenses,
     exportNames: linked.entryExports,
     exportsIdentifier: linked.exportsIdentifier,
