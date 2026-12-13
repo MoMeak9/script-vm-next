@@ -17,8 +17,8 @@ import type { NodePath } from '@babel/traverse'
 import * as types from '@babel/types'
 import generator from '@babel/generator'
 import { collectLicenses } from './ai-notice'
-import { findImportMeta, findTopLevelAwait, validateResourceDeclarations } from './frontend'
-import { CompileError } from './diagnostics'
+import { findImportMeta, findTopLevelAwait, parseSource, rejectDirectEval, validateResourceDeclarations } from './frontend'
+import { CompileError, compileStep } from './diagnostics'
 import { assertRegExpTarget } from './target'
 import { rebaseDynamicImports } from './dynamic-import'
 import type { ImportAttributes, ProgramArtifact } from './types'
@@ -103,6 +103,18 @@ function recordInput(inputs: Set<string>, filename: string): void {
   for (const manifest of resolutionManifests(filename)) inputs.add(manifest)
 }
 
+/** Validate user input before module rewriting changes positions and bindings. */
+function parseBundleInput(
+  source: string, sourceType: 'module' | 'script', filename: string,
+  target?: import('./target').ResolvedTarget,
+): types.File {
+  const ast = compileStep('parse', filename, () => parseSource(source, sourceType))
+  validateResourceDeclarations(ast, filename)
+  if (target) assertRegExpTarget(ast, target, filename)
+  rejectDirectEval(ast, filename)
+  return ast
+}
+
 function collectModules(
   entryPath: string,
   externals: Set<string>,
@@ -118,9 +130,7 @@ function collectModules(
     if (modules.has(id)) return
     recordInput(inputs, realPath)
     const source = json ? jsonModuleSource(realPath) : fs.readFileSync(realPath, 'utf-8')
-    const ast = parseModule(source)
-    if (!json) validateResourceDeclarations(ast, realPath)
-    if (target && !json) assertRegExpTarget(ast, target, realPath)
+    const ast = json ? parseModule(source) : parseBundleInput(source, 'module', realPath, target)
     const asyncPosition = findTopLevelAwait(ast)
     const importMeta = findImportMeta(ast)
     const specifiers: string[] = []
@@ -894,19 +904,7 @@ function collectCJSModules(
     const entryDir = path.dirname(realPath)
     const id = path.relative(path.dirname(entryPath), realPath)
 
-    const ast = parser.parse(source, {
-      sourceType: 'script',
-      plugins: [
-        'classProperties',
-        'classPrivateProperties',
-        'classPrivateMethods',
-        'optionalChaining',
-        'nullishCoalescingOperator',
-      ],
-    })
-
-    validateResourceDeclarations(ast, realPath)
-    if (target) assertRegExpTarget(ast, target, realPath)
+    const ast = parseBundleInput(source, 'script', realPath, target)
     const deps: string[] = []
 
     traverse(ast, {
@@ -1425,9 +1423,7 @@ export function bundleModuleSource(
   const absEntry = path.resolve(filename)
   const entryDir = path.dirname(absEntry)
   const entryId = path.relative(entryDir, absEntry)
-  const ast = parseModule(source)
-  validateResourceDeclarations(ast, filename)
-  if (target) assertRegExpTarget(ast, target, filename)
+  const ast = parseBundleInput(source, 'module', filename, target)
   const asyncModule = Boolean(findTopLevelAwait(ast))
   const imports = new Map<string, ResolvedImport>()
   const attributesBySpecifier = new Map<string, ImportAttributes | undefined>()
@@ -1604,8 +1600,9 @@ export function hasModuleSyntax(source: string): boolean {
       noScope: true,
     })
     return found
-  } catch {
-    return false
+  } catch (error) {
+    if (error instanceof SyntaxError) return false
+    throw error
   }
 }
 
@@ -1662,8 +1659,9 @@ export function hasCJSSyntax(source: string): boolean {
       noScope: true,
     })
     return found
-  } catch {
-    return false
+  } catch (error) {
+    if (error instanceof SyntaxError) return false
+    throw error
   }
 }
 

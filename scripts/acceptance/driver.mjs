@@ -2,6 +2,7 @@
 // every public API entry point, records metrics and fixed behavioral checks,
 // and prints one JSON report on the last stdout line. The parent script
 // executes the written outputs and owns the browser/bundler matrices.
+import { deepStrictEqual } from 'node:assert/strict'
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
@@ -177,6 +178,8 @@ mkdir(fullPath)
 const full = compile(entry, fullPath, { format: 'esm', runtime: 'full' })
 assert(interpreterCopies(fileOutput.code) === 1, 'file API embeds one auto interpreter')
 assert(interpreterCopies(full.code) >= 1, 'full runtime is embedded')
+assertNoSourcePassthrough(full.code, 'full runtime')
+deepStrictEqual(full.artifact.bytecode, fileOutput.artifact.bytecode, 'runtime assembly must preserve business bytecode')
 assert(Buffer.byteLength(full.code) > Buffer.byteLength(fileOutput.code), 'auto assembly is smaller than full')
 
 // Metadata options: stripped output keeps behavior data but not local names;
@@ -311,17 +314,6 @@ assert(babelBuild.value.map, 'Babel output carries a source map')
 assertNoSourcePassthrough(babelBuild.value.code, 'Babel plugin')
 assert(babelBuild.value.code.includes('as run'), 'Babel keeps the business export')
 
-// --- direct-compile protection scope -------------------------------------
-// Issue #68's explicit `syntax: 'vm-only'` option is still a proposal and is
-// not part of this release's public API. Record that decision and prove the
-// default path never executes original source text.
-let directOnlyProbe
-try {
-  compileSource('globalThis.__directOnlyProbe = 1;', { syntax: 'vm-only' })
-  directOnlyProbe = 'accepted (unknown option ignored)'
-} catch (error) {
-  directOnlyProbe = `rejected: ${error.code ?? error.message}`
-}
 const packageManifest = JSON.parse(readFileSync(join(process.cwd(), 'node_modules', '@momeak', 'script-vm-next', 'package.json'), 'utf8'))
 
 const report = {
@@ -384,16 +376,9 @@ const report = {
     defaultRuntime: 'auto',
     fullRuntimeAvailable: true,
     interpreterCopies: { file: interpreterCopies(fileOutput.code), sharedRuntime: interpreterCopies(runtime.code) },
-    directOnly: {
-      status: 'not-implemented',
-      probe: directOnlyProbe,
-      issue: 68,
-      note: 'The proposed explicit direct-only syntax mode is not part of this release; unknown options are currently ignored.',
-    },
+    identicalRuntimeBytecode: true,
   },
-  gaps: [
-    'Issue #68 explicit direct-only mode (`syntax: vm-only`) is proposed but not implemented; the default auto path still virtualizes every business function.',
-  ],
+  gaps: [],
 }
 
 console.log(JSON.stringify(report))

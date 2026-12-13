@@ -59,7 +59,7 @@ export function compileStep<T>(stage: CompileStage, filename: string | undefined
   } catch (error) {
     if (error instanceof CompileError) throw error
     const source = error as { message?: string; loc?: { line?: number; column?: number } }
-    const code = stage === 'parse' ? 'SYNTAX_ERROR'
+    const code = stage === 'parse' && error instanceof SyntaxError ? 'SYNTAX_ERROR'
       : stage === 'read' || stage === 'write' ? 'IO_ERROR'
       : stage === 'bundle' ? 'BUNDLE_ERROR'
       : 'COMPILATION_ERROR'

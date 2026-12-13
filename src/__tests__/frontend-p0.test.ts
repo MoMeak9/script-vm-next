@@ -5,6 +5,7 @@ import { transformSync } from '@babel/core'
 import { TraceMap, generatedPositionFor, originalPositionFor } from '@jridgewell/trace-mapping'
 import { describe, expect, it } from 'vitest'
 import { compile, compileModule, compileSource } from '../index'
+import { compileStep } from '../compiler/diagnostics'
 import { parseSource, validateNormalizedSyntax } from '../compiler/frontend'
 import scriptVmNextBabel from '../plugin/babel'
 import { expectEquivalent } from './differential'
@@ -127,13 +128,17 @@ describe('nested front-end transformations (#61)', () => {
     }))
   })
 
-  it('reports an unavailable declaration at its original module position before bundling', () => {
+  it.each([
+    ['\n    await using file = open()', 'UNSUPPORTED_FEATURE', 'normalize', 3, 5, 'await using'],
+    ['eval("local")', 'UNSUPPORTED_FEATURE', 'validate', 2, 3, 'Direct eval'],
+    ['const = 1', 'SYNTAX_ERROR', 'parse', 2, 9, 'Unexpected token'],
+    ['/(/', 'SYNTAX_ERROR', 'parse', 2, 3, 'Invalid regular expression'],
+  ])('diagnoses %s before module rewriting (#68)', (statement, code, stage, line, column, message) => {
     const dir = makeTempDir('script-vm-location-')
     try {
-      const body = 'async function work() {\n\n    await using file = open();\n}'
+      const body = 'async function work() {\n  ' + statement + '\n}'
       const position = (filename: string) => expect.objectContaining({
-        code: 'UNSUPPORTED_FEATURE', stage: 'normalize', filename, line: 3, column: 5,
-        message: expect.stringContaining('await using'),
+        code, stage, filename, line, column, message: expect.stringContaining(message),
       })
       expect(() => compileModule(body, { filename: 'input.mjs' })).toThrowError(position('input.mjs'))
       for (const [ext, entry] of [['mjs', 'import "./dep.mjs"'], ['cjs', 'require("./dep.cjs")']]) {
@@ -146,6 +151,13 @@ describe('nested front-end transformations (#61)', () => {
     }
   })
 
+  it('keeps unexpected parser faults distinct from source errors', () => {
+    const cause = new TypeError('internal fault')
+    expect(() => compileStep('parse', 'input.js', () => { throw cause })).toThrowError(expect.objectContaining({
+      code: 'COMPILATION_ERROR', stage: 'parse', filename: 'input.js', cause,
+    }))
+  })
+
   it('maps and runs the same expressions via source, file, module and Babel plugin APIs', () => {
     const dir = makeTempDir('script-vm-nesting-')
     try {
@@ -155,7 +167,8 @@ describe('nested front-end transformations (#61)', () => {
         'const n = Math.max(...[...xs, 2]);',
         'const a = [...[[1], [2]].map(([x]) => x)];',
         'const b = [{ name: "a" }].map(x => x?.name);',
-        'console.log(JSON.stringify([n, a, b]));',
+        'const order = { total: n };',
+        'console.log(JSON.stringify([n, a, b, order?.total ?? 0]));',
       ]
       const source = body.join('\n')
       const module = source + '\nexport {n, a, b};'
@@ -171,7 +184,7 @@ describe('nested front-end transformations (#61)', () => {
       for (const [index, output] of outputs.entries()) {
         expect(runNodeProgram(output.code!, index === 0 ? 'iife' : 'esm')).toBe(expected)
         const trace = new TraceMap(output.map!)
-        for (const [line, fragment] of [[2, 'Math.max'], [3, '[...'], [4, 'x?.name']] as const) {
+        for (const [line, fragment] of [[2, 'Math.max'], [3, '[...'], [4, 'x?.name'], [6, 'order?.total']] as const) {
           const original = { source: trace.sources[0]!, line, column: body[line - 1].indexOf(fragment) }
           const pos = generatedPositionFor(trace, original)
           expect(pos.line).not.toBeNull()
@@ -272,6 +285,33 @@ describe('expression references and names (#62)', () => {
     const run = (source: string) => vm.runInNewContext(compileSource(source).code, { BigInt: undefined })
     expect(() => run('if (false) { 1n; }')).not.toThrow()
     expect(() => run('1n;')).toThrow(/BigInt literals require host BigInt support/)
+  })
+
+  it('shares short-circuit behavior across chains, coalescing and logical writes (#68)', () => {
+    expectEquivalent(`
+      const log = [];
+      function total(order) { return order?.total ?? 0; }
+      const results = [null, void 0, {}, {total: 0}, {total: false}, {total: ''}].map(total);
+      const order = new Proxy({ get total() { log.push('getter'); return 7; } }, {
+        get(t, k, r) { log.push(k); return Reflect.get(t, k, r); }
+      });
+      const cache = new Proxy({ value: null }, {
+        get(t, k) { log.push('read'); return t[k]; },
+        set(t, k, v) { log.push('write', v); t[k] = v; return true; }
+      });
+      const base = () => (log.push('base'), cache);
+      const key = () => (log.push('key'), 'value');
+      const fail = () => { log.push('throw'); throw new RangeError(); };
+      results.push(base()[key()] ??= order?.total ?? fail());
+      results.push(base()[key()] ||= fail(), base()[key()] &&= null);
+      try { base()[key()] ??= ({ get total() { fail(); } })?.total ?? 0; }
+      catch (e) { log.push(e.name); }
+      let value = cache.value;
+      value ??= order?.total ?? 0;
+      value ||= fail();
+      value &&= order?.missing?.() ?? 1;
+      globalThis.__result = [results, value, log];
+    `)
   })
 
   it('performs NamedEvaluation only on applicable logical assignment targets', () => {

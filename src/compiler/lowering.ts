@@ -1154,38 +1154,36 @@ class ModuleLowerer {
 
   private compileLogicalExpression(expression: t.LogicalExpression, builder: FunctionBuilder, scope: ScopeFrame): number {
     const left = this.compileExpression(expression.left, builder, scope)
+    return this.compileShortCircuit(expression.operator, left, builder, dst => {
+      const right = this.compileExpression(expression.right, builder, scope)
+      builder.emit({ op: 'move', dst, src: right })
+    })
+  }
+
+  /** Keep the original value on the skipped path. Only the other branch
+   * evaluates the RHS and, for assignments, writes the captured reference. */
+  private compileShortCircuit(
+    operator: t.LogicalExpression['operator'],
+    left: number,
+    builder: FunctionBuilder,
+    emitRight: (dst: number) => void,
+  ): number {
     const dst = builder.allocReg()
+    const end = builder.label('logic_end')
     builder.emit({ op: 'move', dst, src: left })
-    const evalRightLabel = builder.label('logic_right')
-    const endLabel = builder.label('logic_end')
-
-    if (expression.operator === '&&') {
-      builder.emit({ op: 'jump_if_false', condition: left, target: endLabel })
-      const right = this.compileExpression(expression.right, builder, scope)
-      builder.emit({ op: 'move', dst, src: right })
-      builder.emit({ op: 'label', name: endLabel })
-      return dst
+    if (operator === '&&') {
+      builder.emit({ op: 'jump_if_false', condition: left, target: end })
+    } else if (operator === '||') {
+      const evaluate = builder.label('logic_right')
+      builder.emit({ op: 'jump_if_false', condition: left, target: evaluate })
+      builder.emit({ op: 'jump', target: end })
+      builder.emit({ op: 'label', name: evaluate })
+    } else {
+      builder.emit({ op: 'jump_if_not_nullish', condition: left, target: end })
     }
-
-    if (expression.operator === '||') {
-      builder.emit({ op: 'jump_if_false', condition: left, target: evalRightLabel })
-      builder.emit({ op: 'jump', target: endLabel })
-      builder.emit({ op: 'label', name: evalRightLabel })
-      const right = this.compileExpression(expression.right, builder, scope)
-      builder.emit({ op: 'move', dst, src: right })
-      builder.emit({ op: 'label', name: endLabel })
-      return dst
-    }
-
-    if (expression.operator === '??') {
-      builder.emit({ op: 'jump_if_not_nullish', condition: left, target: endLabel })
-      const right = this.compileExpression(expression.right, builder, scope)
-      builder.emit({ op: 'move', dst, src: right })
-      builder.emit({ op: 'label', name: endLabel })
-      return dst
-    }
-
-    throw new Error(`Unsupported logical operator: ${expression.operator}`)
+    emitRight(dst)
+    builder.emit({ op: 'label', name: end })
+    return dst
   }
 
   private storeToTarget(
@@ -1226,38 +1224,18 @@ class ModuleLowerer {
 
     // Compound assignment operators
     const op = expression.operator
-    const isLogicalAssign = op === '&&=' || op === '||=' || op === '??='
     const baseOp = op.slice(0, -1)
+    const isLogicalAssign = baseOp === '&&' || baseOp === '||' || baseOp === '??'
 
     if (t.isIdentifier(expression.left)) {
       const currentValue = this.compileExpression(expression.left, builder, scope)
 
       if (isLogicalAssign) {
-        const dst = builder.allocReg()
-        builder.emit({ op: 'move', dst, src: currentValue })
-        const endLabel = builder.label('compound_end')
-
-        if (baseOp === '&&') {
-          builder.emit({ op: 'jump_if_false', condition: currentValue, target: endLabel })
-        } else if (baseOp === '||') {
-          const evalLabel = builder.label('compound_eval')
-          builder.emit({ op: 'jump_if_false', condition: currentValue, target: evalLabel })
-          builder.emit({ op: 'jump', target: endLabel })
-          builder.emit({ op: 'label', name: evalLabel })
-        } else {
-          builder.emit({ op: 'jump_if_not_nullish', condition: currentValue, target: endLabel })
-        }
-
-        const value = this.compileExpression(expression.right, builder, scope)
-        const binding = builder.resolve(scope, expression.left.name)
-        if (binding.kind === 'slot') {
-          builder.emit({ op: 'store_slot', strict: builder.strict, depth: binding.depth, slot: binding.slot, src: value })
-        } else {
-          builder.emit({ op: 'store_global', strict: builder.strict, name: binding.name, src: value })
-        }
-        builder.emit({ op: 'move', dst, src: value })
-        builder.emit({ op: 'label', name: endLabel })
-        return dst
+        const left = expression.left
+        return this.compileShortCircuit(baseOp, currentValue, builder, dst => {
+          const value = this.storeToTarget(left, expression.right, builder, scope)
+          builder.emit({ op: 'move', dst, src: value })
+        })
       }
 
       const value = this.compileExpression(expression.right, builder, scope)
@@ -1281,25 +1259,10 @@ class ModuleLowerer {
       builder.emit({ op: 'get_prop', dst: currentValue, object, property })
 
       if (isLogicalAssign) {
-        const dst = builder.allocReg()
-        builder.emit({ op: 'move', dst, src: currentValue })
-        const endLabel = builder.label('compound_end')
-
-        if (baseOp === '&&') {
-          builder.emit({ op: 'jump_if_false', condition: currentValue, target: endLabel })
-        } else if (baseOp === '||') {
-          const evalLabel = builder.label('compound_eval')
-          builder.emit({ op: 'jump_if_false', condition: currentValue, target: evalLabel })
-          builder.emit({ op: 'jump', target: endLabel })
-          builder.emit({ op: 'label', name: evalLabel })
-        } else {
-          builder.emit({ op: 'jump_if_not_nullish', condition: currentValue, target: endLabel })
-        }
-
-        const value = this.compileExpression(expression.right, builder, scope)
-        builder.emit({ op: 'set_prop', strict: builder.strict, dst, object, property, value })
-        builder.emit({ op: 'label', name: endLabel })
-        return dst
+        return this.compileShortCircuit(baseOp, currentValue, builder, dst => {
+          const value = this.compileExpression(expression.right, builder, scope)
+          builder.emit({ op: 'set_prop', strict: builder.strict, dst, object, property, value })
+        })
       }
 
       const value = this.compileExpression(expression.right, builder, scope)
