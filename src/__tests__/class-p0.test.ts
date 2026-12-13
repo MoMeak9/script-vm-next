@@ -20,6 +20,34 @@ describe('derived constructor allocation', () => {
     `)
   })
 
+  it.each(['', "constructor() { log.push('before'); super(); log.push('after'); }"])(
+    'defers the second Proxy prototype read until the next construction (#76) %s', constructor => {
+      expectEquivalent(`
+        for (const reflect of [false, true]) {
+          const log = [];
+          let hits = 0;
+          class Base { constructor() { log.push('base', new.target === Wrapped); } }
+          class Derived extends Base { ${constructor} }
+          const Wrapped = new Proxy(Derived, {
+            get(target, key, receiver) {
+              log.push(key);
+              if (key === 'prototype' && ++hits === 2) throw new RangeError();
+              return Reflect.get(target, key, receiver);
+            }
+          });
+          for (let i = 0; i < 2; i++) {
+            try {
+              const value = reflect ? Reflect.construct(Derived, [], Wrapped) : new Wrapped();
+              log.push(Object.getPrototypeOf(value) === Derived.prototype);
+            } catch (error) { log.push(error.name); }
+            log.push(hits);
+          }
+          console.log(log);
+        }
+      `)
+    }
+  )
+
   it('preserves side-effect order and new.target with a custom Reflect.construct prototype getter', () => {
     expectEquivalent(`
       const log = [], prototype = {};
