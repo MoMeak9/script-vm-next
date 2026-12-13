@@ -61,7 +61,7 @@ The file API leaves a literal dynamic import to the host loader, so its lazy chu
 | --- | --- |
 | Default selection | Auto runtime assembly unless `runtime: 'full'` is requested; both execute the same result. |
 | Business-code protection | No emitted program contains a verbatim business function body or an absolute source path. Requested source maps intentionally embed the original sources for debugging, so the check covers the program, not the optional map. |
-| Explicit direct-only mode | Proposed in issue #68, not public in this release; the report records that the option is currently ignored and lists the gap instead of claiming support. |
+| Semantic lowering | The file API emits identical bytecode for auto and full. Both outputs pass the business-source checks. The [decision for #68](semantic-lowering.md) keeps one public compilation path. |
 | Minification | The file-API output is minified with esbuild and still matches the native result. |
 | Deployment target | ES2020, ES2022 and ES2025 targets execute; the app's minimum is ES2020 because it keeps async functions and a literal dynamic import. A lower target fails closed with `UNSUPPORTED_FEATURE`. |
 | Source maps | A known original line/column round-trips through the written `.map`; the Babel entry also maps. Interpreter frames remain intentionally unmapped. |
@@ -90,7 +90,7 @@ Compile, cold-start and hot-execution metrics record their sample count, all sam
 | Host bundlers reporting | all 5 |
 | Browser engines reporting | all requested |
 
-The budgets are regression ceilings for this representative project, chosen with headroom for CI scheduling noise; they are not performance claims about other applications. A budget or assertion failure makes the command exit non-zero. A documented gap (currently only the unimplemented #68 direct-only option) yields `passed-with-documented-gaps` and a `gaps` entry rather than being hidden.
+The budgets are regression ceilings for this representative project, chosen with headroom for CI scheduling noise; they are not performance claims about other applications. A budget or assertion failure makes the command exit non-zero. A documented gap yields `passed-with-documented-gaps` and a `gaps` entry rather than being hidden.
 
 ## Release correspondence
 
@@ -102,4 +102,3 @@ The report names the compiler version and tarball hash. With `--require-gates`, 
 - Only the listed browser engines and host versions are checked; other versions may behave differently.
 - HMR is checked only with Vite, and only in Chromium via the dedicated regression.
 - Runtime exception stacks do not report original source positions; source maps cover bytecode instruction starts for debuggers and tooling and, when requested, intentionally embed the original sources. This is a documented compatibility boundary, not a passing claim.
-- Direct-only compilation (`syntax: 'vm-only'`) from issue #68 is not implemented; the default auto path still virtualizes every business function.
